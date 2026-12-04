@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="&lt;form action&gt; 与 startTransition 的关系，以及表单何时自动重置">
+<title>React 19.2 Actions：从提交到反馈的完整链路 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../learning/index.html">使用与工程</a> / React 19.2 Actions：从提交到反馈的完整链路</div>
+  <div class="article-head">
+    <span class="badge blue">进阶</span>
+    <h1>React 19.2 Actions：从提交到反馈的完整链路</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#先看看你要做出来的东西">先看看你要做出来的东西</a><a href="#第-1-步-把提交函数交给-form-action">第 1 步：把提交函数交给 form action</a><a href="#第-2-步-用-useactionstate-保存提交结果">第 2 步：用 useActionState 保存提交结果</a><a href="#第-3-步-用-useformstatus-读取所属表单状态">第 3 步：用 useFormStatus 读取所属表单状态</a><a href="#第-4-步-用-useoptimistic-先显示临时结果">第 4 步：用 useOptimistic 先显示临时结果</a><a href="#第-5-步-ref-as-prop-与-useeffectevent-的定位">第 5 步：ref as prop 与 useEffectEvent 的定位</a><a href="#常见误区">常见误区</a><a href="#配套实验">配套实验</a><a href="#小挑战">小挑战</a><a href="#挑战-1-区分可预期错误与未知异常">挑战 1：区分可预期错误与未知异常</a><a href="#挑战-2-让重复提交失效">挑战 2：让重复提交失效</a><a href="#挑战-3-乐观更新失败回滚">挑战 3：乐观更新失败回滚</a><a href="#自测题">自测题</a><a href="#小结">小结</a><a href="#相关篇">相关篇</a></aside>
+    <article class="markdown"><p>你会学到：</p>
+<ul>
+<li><code class="inline">&lt;form action&gt;</code> 与 <code class="inline">startTransition</code> 的关系，以及表单何时自动重置</li>
+<li><code class="inline">useActionState</code> 如何按顺序保存最近一次提交结果</li>
+<li><code class="inline">useFormStatus</code> 为什么放在按钮子组件里</li>
+<li><code class="inline">useOptimistic</code> 如何让临时结果与真实结果收敛</li>
+</ul>
+<h2 id="先看看你要做出来的东西">先看看你要做出来的东西</h2>
+<p>一个资料表单加一个评论区：</p>
+<div class="table-wrap"><table><thead><tr><th>操作</th><th>界面表现</th></tr></thead><tbody><tr><td>昵称少于 2 个字符并提交</td><td>显示校验错误，输入值被保留</td></tr><tr><td>有效昵称提交</td><td>按钮显示“保存中…”，成功后显示“保存成功”</td></tr><tr><td>发送评论</td><td>评论先以“（发送中）”出现，随后变为已保存</td></tr><tr><td>切换网络监听的标签</td><td>监听不重复注册，下一次事件使用最新标签</td></tr></tbody></table></div>
+<p>代码只需一个文件，依赖 React 与 React DOM 19.2。保存动作由内存 Promise 模拟，可以直接复制运行。本文以 React 19.2.0 为基线，讨论纯客户端应用也能使用的 Actions：浏览器端 Action <strong>不是</strong> Server Function，不会自动获得服务端权限、事务或安全能力。普通受控输入、无副作用的派生计算和纯 reducer 不需要改成 Action。</p>
+<h2 id="第-1-步-把提交函数交给-form-action">第 1 步：把提交函数交给 form action</h2>
+<p>基础表单常自己维护 <code class="inline">submitting</code>、<code class="inline">error</code>、输入值和提交函数，代码一多就容易出现竞态：用户连点两次、请求失败后按钮恢复、旧请求覆盖新状态。React 19.2 把“提交函数”提升为 Action，并用一组 API 管理结果、pending 和乐观反馈。</p>
+<p>Action 是在 <code class="inline">startTransition</code> 中执行的函数，可以同步或异步。<code class="inline">&lt;form action={fn}&gt;</code> 自动把 fn 放在 Transition 中执行，参数是 <code class="inline">FormData</code>；只有带 <code class="inline">name</code> 的控件进入 FormData。此时无需再写 <code class="inline">onSubmit</code> 与 <code class="inline">preventDefault</code>。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { startTransition, useActionState, useEffect, useEffectEvent,
+  useOptimistic, useRef, useState } from 'react';
+import { useFormStatus } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+
+type ProfileState = {
+  message: string;
+  savedName: string;
+  submitted?: FormData;
+};
+
+type Comment = { id: string; text: string; pending?: boolean };
+
+const initialProfile: ProfileState = { message: '', savedName: '' };
+
+async function saveProfile(_previous: ProfileState, data: FormData) {
+  await new Promise(resolve =&gt; setTimeout(resolve, 700));
+  const name = String(data.get('name') ?? '').trim();
+  if (name.length &lt; 2) {
+    return { message: '昵称至少需要 2 个字符', savedName: '', submitted: data };
+  }
+  return { message: '保存成功', savedName: name, submitted: undefined };
+}</code></pre></div>
+<p>Action 成功结束后，React 会重置表单中的<strong>非受控字段</strong>。返回校验错误同样算正常结束，也会触发重置；需要保留输入时，把提交值存入状态，再作为 <code class="inline">defaultValue</code> 传回。若 action 抛出未捕获错误，最近的 Error Boundary 会接管；可预期的校验失败应作为状态返回，而不是炸掉整片界面。</p>
+<blockquote><strong>注意</strong> 函数 action 与字符串 URL action 是两条路径：前者由 React 接管并在 Transition 中执行，后者保留浏览器传统导航行为。若同时提供 <code class="inline">onSubmit</code>，它先执行；只有未调用 <code class="inline">preventDefault</code> 时才继续 action。一个表单也可用多个提交按钮的 <code class="inline">name</code>/<code class="inline">value</code> 区分“保存草稿”和“正式发布”，但服务端仍必须重新判断这个意图是否被允许。</blockquote>
+<h2 id="第-2-步-用-useactionstate-保存提交结果">第 2 步：用 useActionState 保存提交结果</h2>
+<p><code class="inline">useActionState(action, initialState)</code> 返回 <code class="inline">[state, dispatch, isPending]</code>。action 接收 <code class="inline">previousState</code> 和 payload；与 <code class="inline">&lt;form&gt;</code> 配合时 payload 是 FormData。dispatch 必须放在 Action 中，例如传给 form action 或用 <code class="inline">startTransition</code> 包裹。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function ProfileForm() {
+  const [state, action, isPending] = useActionState(saveProfile, initialProfile);
+  const inputRef = useRef&lt;HTMLInputElement&gt;(null);
+
+  return (
+    &lt;form action={action}&gt;
+      &lt;label&gt;
+        昵称
+        &lt;input
+          ref={inputRef}
+          name=&quot;name&quot;
+          defaultValue={state.submitted?.get('name')?.toString() ?? state.savedName}
+          aria-invalid={state.message.includes('至少')}
+        /&gt;
+      &lt;/label&gt;
+      &lt;SubmitButton /&gt;
+      &lt;button type=&quot;button&quot; onClick={() =&gt; inputRef.current?.focus()}&gt;聚焦输入框&lt;/button&gt;
+      &lt;p role=&quot;status&quot;&gt;{isPending ? '正在提交' : state.message}&lt;/p&gt;
+    &lt;/form&gt;
+  );
+}</code></pre></div>
+<p><code class="inline">state.submitted</code> 把失败时的 FormData 接回 <code class="inline">defaultValue</code>，所以输入得以保留。React 会顺序执行同一个 Hook 的多次 dispatch，后一次能看到前一次返回的状态；这是语义，不是自动防重复。支付、发券等操作仍需按钮禁用、幂等键或服务端去重。需要真正并行时不要硬套这个 Hook；本地交互状态仍可交给 <code class="inline">useState</code> 或纯 <code class="inline">useReducer</code>。</p>
+<p>Action 的 <code class="inline">pending</code> 表示 React 正在协调这次异步过程，不表示数据库已经提交，更不表示网络一定没有超时。界面反馈应覆盖提交前、等待中、成功、可恢复失败和未知异常；对耗时操作提供取消或离开提示。</p>
+<h2 id="第-3-步-用-useformstatus-读取所属表单状态">第 3 步：用 useFormStatus 读取所属表单状态</h2>
+<p><code class="inline">useFormStatus</code> 返回 <code class="inline">pending</code>、<code class="inline">data</code>、<code class="inline">method</code>、<code class="inline">action</code>，但必须从渲染在该表单<strong>内部</strong>的子组件调用。它不会读取父组件“碰巧要提交”的另一个表单。因此常见做法是把提交按钮拆成子组件：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function SubmitButton() {
+  const { pending } = useFormStatus();
+  return (
+    &lt;button type=&quot;submit&quot; disabled={pending}&gt;
+      {pending ? '保存中…' : '保存'}
+    &lt;/button&gt;
+  );
+}</code></pre></div>
+<p>按钮禁用能减少重复点击，却不能证明服务端已经去重。<code class="inline">data</code> 表示正在提交的数据，也不应被当作持久化结果。</p>
+<h2 id="第-4-步-用-useoptimistic-先显示临时结果">第 4 步：用 useOptimistic 先显示临时结果</h2>
+<p><code class="inline">useOptimistic(base, reducer?)</code> 返回临时状态及其 setter。setter 应在 Action 内调用；无 Action 的普通事件里调用会得到错误提示，而且临时值会很快消失。Action 执行期间展示乐观状态，结束后回到 base；base 更新为服务端确认值后，两者收敛。若 action 抛错，Transition 结束，界面回到未确认的 base。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function CommentComposer({ onAdded }: { onAdded: (comment: Comment) =&gt; Promise&lt;void&gt; }) {
+  const { pending, data } = useFormStatus();
+  const [failure, setFailure] = useState('');
+
+  async function addComment(formData: FormData) {
+    const text = String(formData.get('comment') ?? '').trim();
+    if (!text) {
+      setFailure('评论不能为空');
+      return;
+    }
+    setFailure('');
+    const comment = { id: crypto.randomUUID(), text, pending: true };
+    try {
+      await onAdded(comment);
+    } catch {
+      setFailure('发送失败，请重试');
+      throw new Error('评论保存失败');
+    }
+  }
+
+  return (
+    &lt;form action={addComment}&gt;
+      &lt;label&gt;
+        评论
+        &lt;input name=&quot;comment&quot; defaultValue={data?.get('comment')?.toString()} /&gt;
+      &lt;/label&gt;
+      &lt;button disabled={pending}&gt;{pending ? '发送中…' : '发送'}&lt;/button&gt;
+      {failure &amp;&amp; &lt;p role=&quot;alert&quot;&gt;{failure}&lt;/p&gt;}
+    &lt;/form&gt;
+  );
+}
+
+function Comments() {
+  const [base, setBase] = useState&lt;Comment[]&gt;([]);
+  const [optimistic, addOptimistic] = useOptimistic(
+    base,
+    (current, item: Comment) =&gt; [...current, item],
+  );
+
+  async function add(item: Comment) {
+    addOptimistic(item);
+    await new Promise(resolve =&gt; setTimeout(resolve, 900));
+    const saved = { ...item, pending: false };
+    startTransition(() =&gt; setBase(current =&gt; [...current, saved]));
+  }
+
+  return (
+    &lt;section&gt;
+      &lt;ul&gt;
+        {optimistic.map(item =&gt; (
+          &lt;li key={item.id}&gt;{item.text}{item.pending ? '（发送中）' : ''}&lt;/li&gt;
+        ))}
+      &lt;/ul&gt;
+      &lt;CommentComposer onAdded={add} /&gt;
+    &lt;/section&gt;
+  );
+}</code></pre></div>
+<p>乐观更新不是另一份事实源。列表新增适合用 reducer：基础列表变化时重新计算，把临时项叠加到最新列表，而不是覆盖并发到达的数据。无法确认的支付、库存、权限变更不应伪装成成功；可以乐观显示“已点赞，正在同步”，但失败必须回滚并说明原因。</p>
+<h2 id="第-5-步-ref-as-prop-与-useeffectevent-的定位">第 5 步：ref as prop 与 useEffectEvent 的定位</h2>
+<p>React 19 中函数组件可以把 <code class="inline">ref</code> 作为普通 prop 接收，不必为了转发 DOM 引用再包一层 <code class="inline">forwardRef</code>；ref 仍只在 commit 后填充，不能用于决定首次渲染内容。上面的 <code class="inline">ProfileForm</code> 直接把 <code class="inline">ref</code> 传给 <code class="inline">&lt;input&gt;</code>，用于“聚焦输入框”这类命令式操作。</p>
+<p><code class="inline">useEffectEvent</code> 解决的是另一类问题：Effect 中发生了外部事件，回调要读取最新 props/state，但这些值变化不应重新建立连接。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function OnlineEffect({ label }: { label: string }) {
+  const [online, setOnline] = useState(() =&gt; navigator.onLine);
+  const report = useEffectEvent((next: boolean) =&gt; {
+    console.log(`${label}: ${next ? '在线' : '离线'}`);
+  });
+
+  useEffect(() =&gt; {
+    const update = () =&gt; {
+      const next = navigator.onLine;
+      setOnline(next);
+      report(next);
+    };
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () =&gt; {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+
+  return &lt;p&gt;网络：{online ? '在线' : '离线'}&lt;/p&gt;;
+}</code></pre></div>
+<p>改变 <code class="inline">label</code> 不会重新注册网络监听，但下一次在线/离线事件会使用最新标签。<code class="inline">useEffectEvent</code> 允许读取最新已提交值，也不列入依赖；函数身份故意不稳定，不能传给子组件，不能在 render、点击事件或依赖数组里使用。它不是通用 <code class="inline">useCallback</code>，也不是消除依赖警告的工具。</p>
+<p>把上面几块按顺序放进同一个文件，最后加上：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">export function App() {
+  return (
+    &lt;main&gt;
+      &lt;ProfileForm /&gt;
+      &lt;Comments /&gt;
+      &lt;OnlineEffect label=&quot;当前页面&quot; /&gt;
+    &lt;/main&gt;
+  );
+}
+
+createRoot(document.getElementById('root')!).render(&lt;App /&gt;);</code></pre></div>
+<p>三个职责是分开的：<code class="inline">ProfileForm</code> 拥有持久化结果，<code class="inline">CommentComposer</code> 读取表单提交状态，<code class="inline">Comments</code> 拥有评论事实源。乐观项使用客户端生成的稳定 id，而不是数组下标。</p>
+<h2 id="常见误区">常见误区</h2>
+<div class="table-wrap"><table><thead><tr><th>误区</th><th>更准确的理解</th></tr></thead><tbody><tr><td>把 <code class="inline">useActionState</code> 当异步 reducer，在点击中直接 dispatch</td><td>应交给 form action 或 Transition</td></tr><tr><td>在表单父组件调用 <code class="inline">useFormStatus</code></td><td>它只描述渲染它的组件所属的表单上下文</td></tr><tr><td>让 base 与 optimistic 各自更新</td><td>base 才是确认结果；失败不能留下“假成功”</td></tr><tr><td>用 <code class="inline">useEffectEvent</code> 包住所有回调</td><td>只用于 Effect 内部触发的事件，不能跨组件传递</td></tr><tr><td>只改函数 action 就宣称支持无 JS 提交</td><td>真正的渐进增强需要 RSC 环境中的 Server Function 与服务端渲染</td></tr></tbody></table></div>
+<h2 id="配套实验">配套实验</h2>
+<ol>
+<li>连续点击三次发送，观察同一表单的 pending、评论临时项和 <code class="inline">useActionState</code> 的顺序结果。再给按钮加 <code class="inline">disabled</code>，比较差异。</li>
+<li>输入一个字符并保存：先看到校验错误与非受控输入被重置，再把 <code class="inline">submitted</code> 接回 <code class="inline">defaultValue</code>，确认输入得以保留。</li>
+<li>把评论模拟动作改成随机抛错，在 <code class="inline">CommentComposer</code> 外层加 Error Boundary。区分可预期错误提示和真正未知错误。</li>
+<li>在网络监听例子中快速切换 <code class="inline">label</code>，观察监听是否重复注册，以及事件日志是否使用最新值。</li>
+</ol>
+<h2 id="小挑战">小挑战</h2>
+<h3 id="挑战-1-区分可预期错误与未知异常">挑战 1：区分可预期错误与未知异常</h3>
+<p>让保存函数对“昵称重复”返回状态，对网络异常抛出错误。验收标准：前者在表单内显示错误，后者进入 Error Boundary。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>可预期错误作为 action 的返回值，保留输入；真正未知异常让最近的 Error Boundary 接管，并提供重试。不要把两种错误都塞进同一个 message 字段。</p>
+</details>
+<h3 id="挑战-2-让重复提交失效">挑战 2：让重复提交失效</h3>
+<p>在按钮 <code class="inline">disabled</code> 之外再给 action 加一层幂等保护。验收标准：快速连点三次只产生一条评论。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>客户端用 <code class="inline">pending</code> 与 requestId 拒绝重复调用；服务端或模拟层用幂等键去重。按钮禁用只是体验优化，不是正确性保证。</p>
+</details>
+<h3 id="挑战-3-乐观更新失败回滚">挑战 3：乐观更新失败回滚</h3>
+<p>让 <code class="inline">onAdded</code> 随机失败，观察乐观项如何消失，并在界面上说明原因。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>Action 抛错时 Transition 结束，乐观状态回到 base；在 <code class="inline">CommentComposer</code> 中捕获错误并设置可执行的重试提示。不要保留“假成功”的记录。</p>
+</details>
+<h2 id="自测题">自测题</h2>
+<ol>
+<li><code class="inline">useFormStatus</code> 为什么通常放在按钮子组件里？</li>
+<li><code class="inline">useActionState</code> 的 action 第一个参数是什么？</li>
+<li><code class="inline">useOptimistic</code> 会自己发请求或回滚服务器数据吗？</li>
+<li><code class="inline">useEffectEvent</code> 是否拥有稳定身份？</li>
+</ol>
+<details class="fold">
+<summary>查看答案</summary>
+<ol>
+<li>它读取 React 上下文中的所属表单状态；放在表单内部的子组件能自然获得该表单的 pending 与提交数据，父组件并不会自动成为状态读取者。</li>
+<li>上一次 action 返回的状态，首次为 <code class="inline">initialState</code>；第二个参数才是 dispatch 提供的 payload，表单场景中为 FormData。</li>
+<li>不会。它只管理 Action 期间的临时呈现；异步写入、错误处理与真实 base 的提交都由业务代码负责。</li>
+<li>没有。它的身份每次渲染都变化，只能从同一组件或 Hook 的 Effect 与其他 Effect Event 中调用。</li>
+</ol>
+</details>
+<h2 id="小结">小结</h2>
+<p>Actions 把提交函数放进 Transition，让界面在异步过程中保持可交互；<code class="inline">useActionState</code> 保存最近一次结果，<code class="inline">useFormStatus</code> 让按钮自己读取所属表单的状态，<code class="inline">useOptimistic</code> 只管理临时呈现。base 才是确认事实，失败必须回滚；浏览器端 Action 不提供服务端权限、事务或安全能力。</p>
+<h2 id="相关篇">相关篇</h2>
+<ul>
+<li><a href="04-state-events-forms.html" target="_blank" rel="noopener">状态、事件与受控表单</a></li>
+<li><a href="05-hooks-deeply.html" target="_blank" rel="noopener">Hooks 深入</a></li>
+<li><a href="07-data-fetching.html" target="_blank" rel="noopener">数据请求</a></li>
+<li><a href="10-concurrent-react.html" target="_blank" rel="noopener">并发 React</a></li>
+<li><a href="15-custom-hooks.html" target="_blank" rel="noopener">自定义 Hook</a></li>
+<li><a href="16-security-maintenance.html" target="_blank" rel="noopener">安全与维护</a></li>
+<li><a href="../source/07-effects-commit.html" target="_blank" rel="noopener">源码：副作用与提交</a></li>
+</ul><div class="article-nav">
+    <a class="prev" href="../learning/12-capstone.html">← 毕业项目：做一个可维护的 React 应用</a>
+    <a class="next" href="../learning/14-advanced-patterns.html">高级组合模式：边界、身份与外部系统 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="什么逻辑值得抽成 Hook，什么逻辑应该是普通函数或组件">
+<title>自定义 Hook：把变化隔离成可验证的契约 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../learning/index.html">使用与工程</a> / 自定义 Hook：把变化隔离成可验证的契约</div>
+  <div class="article-head">
+    <span class="badge blue">进阶</span>
+    <h1>自定义 Hook：把变化隔离成可验证的契约</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#先看看你要做出来的东西">先看看你要做出来的东西</a><a href="#第-1-步-先写契约-再抽-hook">第 1 步：先写契约，再抽 Hook</a><a href="#第-2-步-从最小的防抖-hook-开始">第 2 步：从最小的防抖 Hook 开始</a><a href="#第-3-步-请求-hook-要同时处理三种竞态">第 3 步：请求 Hook 要同时处理三种竞态</a><a href="#第-4-步-把-hook-接到页面上">第 4 步：把 Hook 接到页面上</a><a href="#第-5-步-依赖设计与测试契约">第 5 步：依赖设计与测试契约</a><a href="#常见误区">常见误区</a><a href="#配套实验">配套实验</a><a href="#小挑战">小挑战</a><a href="#挑战-1-给-userequest-加缓存">挑战 1：给 useRequest 加缓存</a><a href="#挑战-2-防抖-delay-变化">挑战 2：防抖 delay 变化</a><a href="#挑战-3-用-renderhook-测契约">挑战 3：用 renderHook 测契约</a><a href="#自测题">自测题</a><a href="#小结">小结</a><a href="#相关篇">相关篇</a></aside>
+    <article class="markdown"><p>你会学到：</p>
+<ul>
+<li>什么逻辑值得抽成 Hook，什么逻辑应该是普通函数或组件</li>
+<li>怎样用 requestId 与 AbortController 处理请求竞态和卸载</li>
+<li>为什么依赖要区分“重新连接”与“读取新值”</li>
+<li>怎样用 <code class="inline">renderHook</code> 和可控 Promise 测试 Hook 契约</li>
+</ul>
+<h2 id="先看看你要做出来的东西">先看看你要做出来的东西</h2>
+<p>一个用户卡片、一个搜索框和一个成功回调观察器：</p>
+<div class="table-wrap"><table><thead><tr><th>场景</th><th>期望行为</th></tr></thead><tbody><tr><td>切换 <code class="inline">userId</code></td><td>旧响应不能覆盖新用户；加载态重新开始</td></tr><tr><td>点击“重新请求”</td><td>发起一次新请求，<code class="inline">refetch</code> 身份稳定</td></tr><tr><td>快速输入搜索词</td><td>只有停顿后才产生防抖后的值</td></tr><tr><td>切换 <code class="inline">onSuccess</code> 函数</td><td>请求不重连，但回调读到最新实现</td></tr></tbody></table></div>
+<p>下面实现一个可复用的请求 Hook 和一个防抖值 Hook，再用一个纯 React 页面演示。请求函数放在模块作用域，避免每次渲染创建新函数导致无限重试。</p>
+<h2 id="第-1-步-先写契约-再抽-hook">第 1 步：先写契约，再抽 Hook</h2>
+<p>当两个组件共享“订阅窗口尺寸”“防抖搜索”“请求用户资料”这类有状态逻辑时，复制代码会让依赖、清理和竞态处理逐渐分叉。自定义 Hook 把逻辑复用从 JSX 中分离出来：组件负责界面，Hook 负责状态与外部系统。</p>
+<p>但 Hook 不是万能的“代码抽抽乐”。它适合复用<strong>有状态的行为、订阅协议和 Effect 生命周期</strong>；纯格式化、无状态校验通常是普通函数，固定的展示结构通常是组件。抽取前先写下契约：</p>
+<ul>
+<li>输入是什么，返回什么？</li>
+<li>什么时候开始工作，谁负责取消？</li>
+<li>错误如何表达？</li>
+<li>重复渲染或严格模式会带来什么？</li>
+</ul>
+<p>好的 Hook 名称描述行为，例如 <code class="inline">useOnlineStatus</code>，而不是 <code class="inline">useEffectAndState</code>。参数应少而稳定：配置对象适合多个可选项，但每次渲染临时创建的对象会进入依赖数组导致 Effect 重跑。返回值应表达实际状态，<code class="inline">{ data, error, isLoading, refetch }</code> 比返回七个 setter 更易测试；数据为空、首次加载与失败必须可区分。</p>
+<h2 id="第-2-步-从最小的防抖-hook-开始">第 2 步：从最小的防抖 Hook 开始</h2>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { useEffect, useState } from 'react';
+
+function useDebouncedValue&lt;T&gt;(value: T, delay = 300): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() =&gt; {
+    const timer = window.setTimeout(() =&gt; setDebounced(value), delay);
+    return () =&gt; window.clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}</code></pre></div>
+<p>每次 <code class="inline">value</code> 或 <code class="inline">delay</code> 变化，旧定时器被清理，新的开始计时。卸载时同样会清理，因此不会留下过期的 <code class="inline">setState</code>。防抖把多次值变化合并为一次动作，适合搜索输入；节流按固定时间窗口限制频率，适合滚动等连续事件。React 的 <code class="inline">useDeferredValue</code> 保持界面响应并调度渲染，不是定时防抖，也不会自动减少请求。</p>
+<h2 id="第-3-步-请求-hook-要同时处理三种竞态">第 3 步：请求 Hook 要同时处理三种竞态</h2>
+<p>请求 Hook 至少需要处理：同一请求重复触发、参数切换时旧响应迟到、组件卸载后更新状态。常用组合是 AbortController、递增 requestId 和 active 标记。取消不是回滚，也不保证服务端停止写入；<strong>忽略过期结果才是客户端正确性的最后一道防线</strong>。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+
+type User = { id: number; name: string };
+
+async function fetchUser(id: number, signal: AbortSignal): Promise&lt;User&gt; {
+  const response = await fetch(`/api/users/${id}`, { signal });
+  if (!response.ok) throw new Error(`请求失败：${response.status}`);
+  return response.json() as Promise&lt;User&gt;;
+}
+
+type RequestResult&lt;T&gt; = {
+  data: T | undefined;
+  error: Error | undefined;
+  isLoading: boolean;
+  refetch: () =&gt; void;
+};
+
+function useRequest&lt;T&gt;(
+  key: string | number,
+  load: (signal: AbortSignal) =&gt; Promise&lt;T&gt;,
+  options: { onSuccess?: (data: T) =&gt; void } = {},
+) {
+  const [revision, setRevision] = useState(0);
+  const [data, setData] = useState&lt;T&gt;();
+  const [error, setError] = useState&lt;Error&gt;();
+  const [isLoading, setIsLoading] = useState(true);
+  const requestId = useRef(0);
+  const onSuccess = useEffectEvent((value: T) =&gt; options.onSuccess?.(value));
+
+  useEffect(() =&gt; {
+    const controller = new AbortController();
+    const current = ++requestId.current;
+    setIsLoading(true);
+    setError(undefined);
+
+    load(controller.signal).then(
+      value =&gt; {
+        if (current !== requestId.current) return;
+        setData(value);
+        setIsLoading(false);
+        onSuccess(value);
+      },
+      reason =&gt; {
+        if (controller.signal.aborted || current !== requestId.current) return;
+        setError(reason instanceof Error ? reason : new Error('未知错误'));
+        setIsLoading(false);
+      },
+    );
+
+    return () =&gt; {
+      controller.abort();
+      if (current === requestId.current) requestId.current += 1;
+    };
+  }, [key, revision, load]);
+
+  const refetch = useCallback(() =&gt; setRevision(value =&gt; value + 1), []);
+  return { data, error, isLoading, refetch };
+}</code></pre></div>
+<p><code class="inline">load</code> 是依赖的一部分：每次渲染传入匿名函数会重新请求，这是明确契约。调用方用 <code class="inline">useCallback</code> 把 <code class="inline">userId</code> 固定到稳定加载函数中，因此只有 <code class="inline">userId</code> 变化才重新加载。请求完成时先检查 <code class="inline">requestId</code>，再写入数据；清理既 abort，又使迟到回调失效。<code class="inline">onSuccess</code> 是 Effect Event，所以它的变化不会重新触发请求。</p>
+<h2 id="第-4-步-把-hook-接到页面上">第 4 步：把 Hook 接到页面上</h2>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { useCallback, useState } from 'react';
+
+const stableUserLoader = (signal: AbortSignal) =&gt; fetchUser(1, signal);
+
+function UserCard({ userId }: { userId: number }) {
+  const load = useCallback(
+    (signal: AbortSignal) =&gt; fetchUser(userId, signal),
+    [userId],
+  );
+  const result = useRequest(userId, load);
+  return (
+    &lt;section&gt;
+      &lt;button onClick={result.refetch}&gt;重新请求&lt;/button&gt;
+      {result.isLoading &amp;&amp; &lt;p&gt;加载中…&lt;/p&gt;}
+      {result.error &amp;&amp; &lt;p role=&quot;alert&quot;&gt;{result.error.message}&lt;/p&gt;}
+      {result.data &amp;&amp; &lt;p&gt;{result.data.name}&lt;/p&gt;}
+    &lt;/section&gt;
+  );
+}
+
+function SearchBox() {
+  const [input, setInput] = useState('');
+  const keyword = useDebouncedValue(input.trim(), 400);
+  return (
+    &lt;label&gt;
+      搜索
+      &lt;input value={input} onChange={event =&gt; setInput(event.target.value)} /&gt;
+      &lt;span&gt;防抖后的值：{keyword || '空'}&lt;/span&gt;
+    &lt;/label&gt;
+  );
+}
+
+function SuccessObserver() {
+  useRequest('demo', stableUserLoader, {
+    onSuccess: user =&gt; console.log('最新回调收到', user.name),
+  });
+  return null;
+}
+
+export function App() {
+  return (
+    &lt;main&gt;
+      &lt;UserCard userId={1} /&gt;
+      &lt;SearchBox /&gt;
+      &lt;SuccessObserver /&gt;
+    &lt;/main&gt;
+  );
+}</code></pre></div>
+<p>这个示例不缓存数据，也不把上一次数据自动当作新参数的结果；复杂应用可以在请求层外围增加缓存。请求路径 <code class="inline">/api/users/1</code> 需要你自己的服务支持；若只验证 Hook 行为，可把 <code class="inline">fetchUser</code> 替换为返回本地 Promise 的函数。</p>
+<h2 id="第-5-步-依赖设计与测试契约">第 5 步：依赖设计与测试契约</h2>
+<p>先问依赖变化意味着什么：<code class="inline">roomId</code> 改变通常要重新连接；主题改变往往只影响通知文案。前者留在 Effect 依赖中，后者可以交给 Effect Event。搜索词改变通常要重新请求；<code class="inline">onSuccess</code> 回调改变不应无意义地重新请求。不要为了让 Effect“不重跑”而屏蔽依赖：把真正不变的资源放在模块作用域，把函数定义移到 Effect 内，或者重新划分订阅，通常比 <code class="inline">eslint-disable</code> 更健康。</p>
+<p>每次渲染创建的函数会捕获那次渲染的 props 与 state。Effect 使用哪次快照取决于依赖和触发时间；异步回调存在更久，可能把旧闭包带到未来。<code class="inline">useCallback</code> 能稳定函数身份，却不能修好逻辑上的陈旧闭包——如果回调内部读取 <code class="inline">count</code> 而依赖只有空数组，稳定身份只会稳定错误。需要读取最新已提交值时，可用 ref 或 <code class="inline">useEffectEvent</code>，但不要把它变成绕过所有依赖的理由。</p>
+<p>测试时使用 <code class="inline">renderHook</code> 验证 Hook 本身，使用 <code class="inline">render</code> 加真实消费者验证组合行为。优先覆盖初始状态、参数变化、失败恢复、快速切换、卸载清理和严格模式；异步测试用可控 Promise 或 fake timers，等待可观察状态，而不是随意 <code class="inline">sleep</code>。请求测试断言新参数获胜、旧响应被忽略、abort 被调用；防抖测试断言连续输入只触发一次，卸载后不再触发。</p>
+<h2 id="常见误区">常见误区</h2>
+<div class="table-wrap"><table><thead><tr><th>误区</th><th>更准确的理解</th></tr></thead><tbody><tr><td>把纯函数命名为 Hook</td><td>先判断是否真的涉及状态与生命周期</td></tr><tr><td>在 Hook 中无条件 setState</td><td>检查异步结果是否仍对应当前参数和已挂载实例</td></tr><tr><td>用 ref 把所有依赖“冻结”</td><td>参数变化后会永远读取旧资源</td></tr><tr><td>把 <code class="inline">useEffectEvent</code> 当跨组件 <code class="inline">useEvent</code></td><td>它只用于 Effect 内部触发的事件</td></tr><tr><td>认为 <code class="inline">AbortController</code> 会撤销服务端写入</td><td>客户端忽略响应的策略仍不可省略</td></tr><tr><td>测试只断言“fetch 被调用”</td><td>还要测试连续切换参数时的最终界面</td></tr></tbody></table></div>
+<h2 id="配套实验">配套实验</h2>
+<ol>
+<li>将 <code class="inline">load</code> 改为组件内联箭头函数，观察每次渲染后的重复请求，再用模块函数或稳定引用修复。</li>
+<li>让两次请求分别延迟 50ms 和 1000ms，快速切换 <code class="inline">userId</code>，确认慢响应不会覆盖新用户。</li>
+<li>搜索框快速输入后立即卸载 <code class="inline">SearchBox</code>，用 fake timers 验证没有过期 <code class="inline">setState</code>。</li>
+<li>在 <code class="inline">onSuccess</code> 中切换不同输出函数，确认 Effect 不重连；再尝试在点击事件中调用该 Effect Event，观察边界提示。</li>
+</ol>
+<h2 id="小挑战">小挑战</h2>
+<h3 id="挑战-1-给-userequest-加缓存">挑战 1：给 useRequest 加缓存</h3>
+<p>让相同 <code class="inline">key</code> 的并发调用共享 Promise，避免重复网络工作。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>在模块作用域维护 <code class="inline">Map&lt;key, Promise&gt;</code>，命中则复用；Promise settle 后删除对应条目。取消所有权要由缓存层管理，单个消费者卸载不能让其他订阅者失败。</p>
+</details>
+<h3 id="挑战-2-防抖-delay-变化">挑战 2：防抖 delay 变化</h3>
+<p>让 <code class="inline">useDebouncedValue</code> 的 <code class="inline">delay</code> 动态变化，并测试切换后立即生效。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>把 <code class="inline">delay</code> 放进 Effect 依赖即可；旧定时器被清理，新 delay 生效。用 fake timers 断言切换后没有按旧延迟触发。</p>
+</details>
+<h3 id="挑战-3-用-renderhook-测契约">挑战 3：用 renderHook 测契约</h3>
+<p>为 <code class="inline">useRequest</code> 写一个测试：参数从 A 切到 B，B 先返回、A 后返回，断言最终数据是 B。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>用两个可控 Promise 和 <code class="inline">rerender</code> 切换参数；先 resolve B 再 resolve A。断言最终 <code class="inline">result.current.data</code> 属于 B，且 abort 被旧请求调用。</p>
+</details>
+<h2 id="自测题">自测题</h2>
+<ol>
+<li>为什么每次渲染创建的函数不能随意放进 Effect 依赖？</li>
+<li><code class="inline">useRequest</code> 为什么同时使用 abort 与 requestId？</li>
+<li><code class="inline">useEffectEvent</code> 与社区 <code class="inline">useEvent</code> 的关键边界差异是什么？</li>
+<li>自定义 Hook 是否会自动隔离状态？</li>
+</ol>
+<details class="fold">
+<summary>查看答案</summary>
+<ol>
+<li>函数引用每次不同，Effect 会把“重新创建函数”误认为“环境变化”，可能反复订阅或请求。应稳定引用、移入 Effect，或按真实语义拆分。</li>
+<li>abort 通知资源停止并帮助及时退出；requestId 防止忽略取消、已完成或竞态响应写入过期状态。</li>
+<li>前者只能从同一组件或 Hook 的 Effect 体系调用，后者通常通过 ref 提供可跨边界传递的最新回调。</li>
+<li>会。每次调用都有自己的 Hook 状态实例；共享的是逻辑定义，不是组件之间的数据。</li>
+</ol>
+</details>
+<h2 id="小结">小结</h2>
+<p>自定义 Hook 的价值是把有状态的行为和生命周期隔离成可验证的契约。参数少而稳定，返回值表达真实状态；请求场景同时用 abort 与 requestId 拒绝过期结果，依赖区分“重新同步”与“读取新值”。纯函数仍写普通函数，别把 Hook 当代码整理工具。</p>
+<h2 id="相关篇">相关篇</h2>
+<ul>
+<li><a href="05-hooks-deeply.html" target="_blank" rel="noopener">Hooks 深入</a></li>
+<li><a href="07-data-fetching.html" target="_blank" rel="noopener">数据请求</a></li>
+<li><a href="09-performance.html" target="_blank" rel="noopener">性能优化</a></li>
+<li><a href="11-testing-quality.html" target="_blank" rel="noopener">测试与质量</a></li>
+<li><a href="13-react19-actions.html" target="_blank" rel="noopener">React 19 Actions</a></li>
+<li><a href="14-advanced-patterns.html" target="_blank" rel="noopener">高级组合模式</a></li>
+<li><a href="../source/06-hooks-state.html" target="_blank" rel="noopener">源码：Hooks 与状态队列</a></li>
+</ul><div class="article-nav">
+    <a class="prev" href="../learning/14-advanced-patterns.html">← 高级组合模式：边界、身份与外部系统</a>
+    <a class="next" href="../learning/16-security-maintenance.html">安全与维护：让 React 应用经得住升级和真实流量 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="请求竞态怎么发生，为什么 abort 之外还需要 ignore">
+<title>数据请求：竞态、缓存与状态边界 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../learning/index.html">使用与工程</a> / 数据请求：竞态、缓存与状态边界</div>
+  <div class="article-head">
+    <span class="badge blue">进阶</span>
+    <h1>数据请求：竞态、缓存与状态边界</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#先看看你要做出来的东西">先看看你要做出来的东西</a><a href="#第-1-步-用最小代码制造竞态">第 1 步：用最小代码制造竞态</a><a href="#第-2-步-加载态不是只有-true-false">第 2 步：加载态不是只有 true/false</a><a href="#第-3-步-稳定-promise-让请求共享">第 3 步：稳定 Promise 让请求共享</a><a href="#第-4-步-错误边界只管渲染错误">第 4 步：错误边界只管渲染错误</a><a href="#服务端状态与客户端状态分离">服务端状态与客户端状态分离</a><a href="#常见误区">常见误区</a><a href="#配套实验-异步用户实验">配套实验：异步用户实验</a><a href="#小挑战">小挑战</a><a href="#挑战-1-增加分页参数">挑战 1：增加分页参数</a><a href="#挑战-2-区分首次加载与后台刷新">挑战 2：区分首次加载与后台刷新</a><a href="#挑战-3-给缓存加上限与失效时间">挑战 3：给缓存加上限与失效时间</a><a href="#自测题">自测题</a><a href="#小结">小结</a></aside>
+    <article class="markdown"><p>你会学到：</p>
+<ul>
+<li>请求竞态怎么发生，为什么 <code class="inline">abort</code> 之外还需要 <code class="inline">ignore</code></li>
+<li>如何用联合类型表达加载、成功、空结果和失败</li>
+<li>稳定 Promise 如何让多个组件共享同一次请求</li>
+<li>错误边界该放在哪里，服务端状态与客户端状态如何分开</li>
+</ul>
+<h2 id="先看看你要做出来的东西">先看看你要做出来的东西</h2>
+<p>一个用户搜索框。输入 <code class="inline">a</code> 发起慢请求 A，随后输入 <code class="inline">ab</code> 发起快请求 B。B 先返回、A 后返回，界面最终必须显示 <code class="inline">ab</code> 的结果，而不是 <code class="inline">a</code> 的。</p>
+<div class="table-wrap"><table><thead><tr><th>时序</th><th>界面状态</th></tr></thead><tbody><tr><td>输入 <code class="inline">a</code></td><td>显示加载中</td></tr><tr><td>输入 <code class="inline">ab</code></td><td>仍显示加载中，A 被取消/标记为过期</td></tr><tr><td>B 返回</td><td>显示 <code class="inline">ab</code> 的用户列表</td></tr><tr><td>A 迟到的回调</td><td>被拒绝，不写入界面</td></tr></tbody></table></div>
+<p>完整代码在第 1 步。请求不是“调用 <code class="inline">fetch</code>，然后 <code class="inline">setData</code>”这么短：网络可能乱序返回、失败或永远不结束；用户可能快速切换查询；组件可能在响应到达前卸载。</p>
+<p><img src="../diagrams/data-suspense.svg" alt="数据请求与 Suspense 示意图" loading="lazy"></p>
+<h2 id="第-1-步-用最小代码制造竞态">第 1 步：用最小代码制造竞态</h2>
+<p>先写一个看起来合理的请求逻辑：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">useEffect(() =&gt; {
+  fetch(`/api/users?q=${query}`)
+    .then(response =&gt; response.json())
+    .then(users =&gt; setUsers(users));
+}, [query]);</code></pre></div>
+<p>快速输入时，每个 Effect 都会发起请求，所有回调都能写入 state。最后写入的是最慢的那个请求，界面与输入框就此脱节。</p>
+<p>修复需要两层：<code class="inline">AbortController</code> 取消不再需要的请求；布尔 <code class="inline">ignore</code> 或递增序号拒绝过期结果。取消是优化，不是正确性的唯一保障——服务端可能忽略取消，第三方 API 也可能不支持 <code class="inline">signal</code>。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">// src/features/users/UsersPage.tsx
+import { useEffect, useState } from 'react';
+
+type User = { id: string; name: string; email: string };
+type QueryState =
+  | { status: 'loading'; users: User[]; error: null }
+  | { status: 'success'; users: User[]; error: null }
+  | { status: 'error'; users: User[]; error: string };
+
+async function fetchUsers(query: string, signal: AbortSignal): Promise&lt;User[]&gt; {
+  const response = await fetch(`/api/users?q=${encodeURIComponent(query)}`, { signal });
+  if (!response.ok) throw new Error(`请求失败：${response.status}`);
+  return response.json() as Promise&lt;User[]&gt;;
+}
+
+export default function UsersPage() {
+  const [query, setQuery] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [state, setState] = useState&lt;QueryState&gt;({
+    status: 'loading', users: [], error: null,
+  });
+
+  useEffect(() =&gt; {
+    const controller = new AbortController();
+    let ignore = false;
+
+    async function load() {
+      setState({ status: 'loading', users: [], error: null });
+      try {
+        const users = await fetchUsers(query, controller.signal);
+        if (!ignore) setState({ status: 'success', users, error: null });
+      } catch (error) {
+        if (ignore || controller.signal.aborted) return;
+        setState({
+          status: 'error', users: [],
+          error: error instanceof Error ? error.message : '未知错误',
+        });
+      }
+    }
+
+    void load();
+    return () =&gt; {
+      ignore = true;
+      controller.abort();
+    };
+  }, [query, retry]);
+
+  return (
+    &lt;section&gt;
+      &lt;input
+        aria-label=&quot;搜索用户&quot;
+        value={query}
+        onChange={event =&gt; setQuery(event.currentTarget.value)}
+      /&gt;
+      &lt;button onClick={() =&gt; setRetry(value =&gt; value + 1)}&gt;重试&lt;/button&gt;
+      {state.status === 'loading' &amp;&amp; &lt;p role=&quot;status&quot;&gt;正在加载…&lt;/p&gt;}
+      {state.status === 'error' &amp;&amp; &lt;p role=&quot;alert&quot;&gt;{state.error}&lt;/p&gt;}
+      {state.status === 'success' &amp;&amp; state.users.length === 0 &amp;&amp; &lt;p&gt;没有匹配用户&lt;/p&gt;}
+      &lt;ul&gt;
+        {state.users.map(user =&gt; (
+          &lt;li key={user.id}&gt;{user.name}（{user.email}）&lt;/li&gt;
+        ))}
+      &lt;/ul&gt;
+    &lt;/section&gt;
+  );
+}</code></pre></div>
+<p><code class="inline">fetchUsers</code> 在组件外声明，身份稳定，因此不需要作为依赖；真正决定请求内容的是 <code class="inline">query</code>，<code class="inline">retry</code> 让失败后的相同查询再次同步。开发 Strict Mode 的额外 setup/cleanup 会取消第一次开发请求，这是正常压力测试，不应通过关闭清理来“修好”。</p>
+<blockquote><strong>注意</strong> Effect 的 setup 不能直接声明为 <code class="inline">async</code>，否则返回的 Promise 会被误当作清理函数。应在 Effect 内定义异步函数并调用，由返回的同步函数负责取消和标记。</blockquote>
+<h2 id="第-2-步-加载态不是只有-true-false">第 2 步：加载态不是只有 true/false</h2>
+<p>至少区分首次加载、后台刷新、空结果、普通失败和取消：</p>
+<div class="table-wrap"><table><thead><tr><th>状态</th><th>界面表现</th></tr></thead><tbody><tr><td>首次加载</td><td>骨架屏或进度提示</td></tr><tr><td>后台刷新</td><td>保留旧数据，标记“正在更新”</td></tr><tr><td>空结果</td><td>成功状态，显示“没有匹配用户”</td></tr><tr><td>失败</td><td>错误信息 + 重试按钮</td></tr><tr><td>取消</td><td>静默，不闪烁错误提示</td></tr></tbody></table></div>
+<p>可以用 <code class="inline">{ status, data, error, isFetching }</code> 表达组合，但不要让字段彼此矛盾：<code class="inline">status: 'success'</code> 与 <code class="inline">isFetching: true</code> 表示有旧数据且正在刷新。上面的教学示例为了突出竞态，在每次查询前清空列表；生产列表更适合保留旧数据，避免输入每个字符都让界面消失。搜索输入可配合防抖或 <code class="inline">useDeferredValue</code>，但它们不能替代竞态处理。</p>
+<h2 id="第-3-步-稳定-promise-让请求共享">第 3 步：稳定 Promise 让请求共享</h2>
+<p>如果请求函数在组件内声明，它的身份每次渲染都变；放进依赖会导致重复请求。移到组件外能减少一类问题，但多个组件同时请求同一用户时仍会重复网络工作。稳定 Promise 缓存把“查询键”映射到同一个进行中的 Promise，让订阅者共享结果。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">// src/features/users/SuspenseUsers.tsx
+import { Suspense, use, useState } from 'react';
+
+type User = { id: string; name: string };
+const usersCache = new Map&lt;string, Promise&lt;User[]&gt;&gt;();
+
+function requestUsers(query: string): Promise&lt;User[]&gt; {
+  return fetch(`/api/users?q=${encodeURIComponent(query)}`)
+    .then(response =&gt; {
+      if (!response.ok) throw new Error(`请求失败：${response.status}`);
+      return response.json() as Promise&lt;User[]&gt;;
+    });
+}
+
+function readUsers(query: string): Promise&lt;User[]&gt; {
+  const cached = usersCache.get(query);
+  if (cached) return cached;
+  const request = requestUsers(query);
+  usersCache.set(query, request);
+  void request.catch(() =&gt; {
+    // 只删除仍属于自己的条目，避免误删后来发起的同名请求。
+    if (usersCache.get(query) === request) usersCache.delete(query);
+  });
+  return request;
+}
+
+function UserResults({ query }: { query: string }) {
+  const users = use(readUsers(query));
+  return &lt;ul&gt;{users.map(user =&gt; &lt;li key={user.id}&gt;{user.name}&lt;/li&gt;)}&lt;/ul&gt;;
+}
+
+export default function SuspenseUsers() {
+  const [query, setQuery] = useState('');
+  return (
+    &lt;section&gt;
+      &lt;input value={query} onChange={event =&gt; setQuery(event.target.value)} /&gt;
+      &lt;Suspense fallback={&lt;p role=&quot;status&quot;&gt;正在加载用户…&lt;/p&gt;}&gt;
+        &lt;UserResults query={query} /&gt;
+      &lt;/Suspense&gt;
+    &lt;/section&gt;
+  );
+}</code></pre></div>
+<p>React 19 的 <code class="inline">use</code> 可以读取 Promise；pending 时最近的 Suspense 显示回退界面，resolve 后重试渲染，reject 则向外抛出。这个简化缓存没有实现按消费者取消，因为一个消费者 abort 可能伤害其他共享者。复杂取消、去重、窗口聚焦刷新、分页和失效策略应交由成熟的数据层，或优先使用框架的路由数据能力。</p>
+<blockquote><strong>深入一点</strong> 缓存键要规范化：查询词大小写、尾随空格、分页参数和用户身份都可能改变语义。用户 A 的数据绝不能因为查询词相同而返回给用户 B。缓存还需要失效规则：修改商品详情后相关列表可能过期，提交订单后购物车查询必须重新验证。内存 Map 没有容量上限，生产实现应限制条目或在无人订阅时回收。</blockquote>
+<h2 id="第-4-步-错误边界只管渲染错误">第 4 步：错误边界只管渲染错误</h2>
+<p>请求失败通常应转换成错误状态，让页面原地展示消息和重试按钮。错误边界捕获渲染、子组件生命周期等 React 工作中的异常，避免整棵页面白屏；它不能直接捕获按钮事件处理器或任意 Promise 回调里的异常。</p>
+<p>下面的边界与 <code class="inline">UsersPage.tsx</code> 配合：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { Component, type ErrorInfo, type ReactNode } from 'react';
+import UsersPage from './UsersPage';
+
+type Props = { children?: ReactNode };
+type State = { error: Error | null; retryKey: number };
+
+export default class UsersBoundary extends Component&lt;Props, State&gt; {
+  state: State = { error: null, retryKey: 0 };
+
+  static getDerivedStateFromError(error: Error): Partial&lt;State&gt; {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('用户区域渲染失败', error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        &lt;div role=&quot;alert&quot;&gt;
+          &lt;p&gt;页面无法显示：{this.state.error.message}&lt;/p&gt;
+          &lt;button onClick={() =&gt; this.setState(previous =&gt; ({
+            error: null, retryKey: previous.retryKey + 1,
+          }))}&gt;重新加载&lt;/button&gt;
+        &lt;/div&gt;
+      );
+    }
+    return &lt;UsersPage key={this.state.retryKey} /&gt;;
+  }
+}</code></pre></div>
+<p>边界应放在能表达恢复范围的区域，例如页面内容或某个功能面板，而不是所有错误都冲到应用根部。重试以新 key 重挂载用户区域；如果异常来自被缓存的 rejected Promise，还必须先清除对应缓存，否则会立即再次抛出。</p>
+<h2 id="服务端状态与客户端状态分离">服务端状态与客户端状态分离</h2>
+<p>服务端状态的来源是远端，可能过期、被其他人修改，也需要缓存和重新验证；客户端状态描述本次会话的交互，例如弹窗、草稿、选中项。不要把所有响应数组复制进 Context，再手工维护 <code class="inline">loading</code>、<code class="inline">error</code> 和 <code class="inline">updatedAt</code>，那会产生第二个缓存实现。</p>
+<p>让数据层管理查询键、去重、缓存、取消和失效；组件只消费状态并 dispatch 用户意图。筛选词若需分享放 URL，购物车放客户端功能状态，商品库存以服务端为准。乐观更新可以立即改善交互，但失败时要有回滚或明确的对账机制，不能把临时猜测永久写成事实。</p>
+<p><strong>取消所有权</strong>也要明确：多个组件共享 Promise 时，一个组件卸载只应减少订阅，不能让其他组件正在等待的请求失败；只有最后一个消费者离开时才取消。搜索框这种“新查询取代旧查询”的场景，则由当前查询的拥有者明确 abort 旧请求。</p>
+<p>用请求日志验证链路：记录查询键、请求序号、创建时间、完成时间和取消原因。快速切换时，每个序号只能提交一次，旧序号不能写入新界面，缓存命中显示为复用而非再次请求。</p>
+<h2 id="常见误区">常见误区</h2>
+<div class="table-wrap"><table><thead><tr><th>误区</th><th>更准确的理解</th></tr></thead><tbody><tr><td>调用 <code class="inline">abort</code> 就不需要 <code class="inline">ignore</code></td><td>取消不一定被服务端遵守，过期回调仍可能出现</td></tr><tr><td>Effect 的 setup 直接写成 async</td><td>Promise 会被误当作清理函数</td></tr><tr><td>请求失败也显示“没有数据”</td><td>空结果是 success + 空数组；失败是 error，提供重试</td></tr><tr><td>错误边界能捕获点击回调里的 throw</td><td>不能；事件处理器应自行捕获并更新错误状态</td></tr><tr><td>缓存 rejected Promise 且不删除</td><td>后续读取会立即重用失败结果，重试无法发起新请求</td></tr><tr><td>所有状态都塞进同一个 Context</td><td>服务端状态应交由数据层管理，避免手写第二个缓存</td></tr></tbody></table></div>
+<h2 id="配套实验-异步用户实验">配套实验：异步用户实验</h2>
+<p>打开 <a href="../examples/AsyncUsersDemo.tsx" target="_blank" rel="noopener">异步用户实验</a>：</p>
+<ol>
+<li>制造 A 慢、B 快的响应，快速切换搜索词，确认旧结果不能覆盖新结果。</li>
+<li>切换后立即卸载区域，确认没有过期写入。</li>
+<li>模拟 500 错误并重试。</li>
+<li>保留旧列表做后台刷新，比较两种加载态对用户的影响。</li>
+</ol>
+<h2 id="小挑战">小挑战</h2>
+<h3 id="挑战-1-增加分页参数">挑战 1：增加分页参数</h3>
+<p>给用户查询增加页码，要求页码变化取消上一页，并防止上一页数据写入新页面。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>Effect 依赖同时包含 <code class="inline">query</code> 和 <code class="inline">page</code>，清理时 <code class="inline">ignore = true</code> 并 abort；请求键包含两者。缓存命中应复用同一页的 Promise。</p>
+</details>
+<h3 id="挑战-2-区分首次加载与后台刷新">挑战 2：区分首次加载与后台刷新</h3>
+<p>把加载状态扩展为两种，并分别设计可访问的提示方式。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>首次加载显示骨架屏并用 <code class="inline">role=&quot;status&quot;</code>；后台刷新保留旧列表，在区域角落标记“正在更新”，避免整块内容闪烁或反复播报。</p>
+</details>
+<h3 id="挑战-3-给缓存加上限与失效时间">挑战 3：给缓存加上限与失效时间</h3>
+<p>为稳定 Promise 缓存增加最大条目数和 TTL，并解释共享请求被取消时为什么不能由单个消费者决定。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>缓存条目记录创建时间，读取时淘汰过期项，超过上限时移除最旧条目。一个消费者卸载时减少引用计数；只有计数归零才取消，否则会伤害仍在等待的其他组件。</p>
+</details>
+<h2 id="自测题">自测题</h2>
+<ol>
+<li>调用 <code class="inline">abort</code> 后还需要 <code class="inline">ignore</code> 吗？</li>
+<li>为什么 Effect 的 setup 不能是 async 函数？</li>
+<li>空结果和请求失败应如何区分？</li>
+<li>错误边界能捕获点击回调里的 throw 吗？</li>
+<li>稳定 Promise 缓存失败后为什么通常删除条目？</li>
+</ol>
+<details class="fold">
+<summary>查看答案</summary>
+<ol>
+<li>需要。取消不一定被服务端遵守，过期回调仍可能出现。</li>
+<li>async 函数返回 Promise，而 Effect 需要清理函数或 undefined，Promise 会被误当作清理逻辑。</li>
+<li>空结果是 <code class="inline">success</code> 加空数组；失败是 <code class="inline">error</code>，应提供重试路径。</li>
+<li>不能。事件处理器应自行捕获并更新错误状态。</li>
+<li>否则后续读取会立即重用 rejected Promise，使重试无法真正发起新请求。</li>
+</ol>
+</details>
+<h2 id="小结">小结</h2>
+<p>可靠的数据层必须回答四个问题：当前数据属于哪个请求？旧响应能否覆盖新响应？失败后如何重试？缓存属于谁？<code class="inline">abort</code> 与 <code class="inline">ignore</code> 解决竞态，联合类型让界面状态互斥，稳定 Promise 共享请求，错误边界限定恢复范围。服务端状态交给数据层，客户端状态留在组件。</p>
+<p>上一篇 <a href="06-state-architecture.html" target="_blank" rel="noopener">状态架构</a> 处理了状态归属。下一篇 <a href="08-routing-project.html" target="_blank" rel="noopener">路由与项目组织</a> 把这些功能接进真实的多页面应用。</p><section class="demo-section">
+    <div class="demo-head"><h2>动手试试 · 请求竞态与取消</h2><a class="demo-open" href="../demos/demo-async-users.html" target="_blank" rel="noopener">全屏打开 ↗</a></div>
+    <iframe class="demo-frame" src="../demos/demo-async-users.html" title="请求竞态与取消" loading="lazy"></iframe>
+    <p class="demo-tip">这是一个可以直接点击、输入的真实交互页面。</p>
+  </section><div class="article-nav">
+    <a class="prev" href="../learning/06-state-architecture.html">← 状态架构：放在哪，如何流转</a>
+    <a class="next" href="../learning/08-routing-project.html">路由与项目组织：把功能接起来 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

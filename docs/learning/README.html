@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="1. 你会学到：先给出可验证的目标。">
+<title>React 学习路线：从入门到高级 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../learning/index.html">使用与工程</a> / React 学习路线：从入门到高级</div>
+  <div class="article-head">
+    
+    <h1>React 学习路线：从入门到高级</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#学习顺序与前置知识">学习顺序与前置知识</a><a href="#每篇的统一结构">每篇的统一结构</a><a href="#建议节奏">建议节奏</a></aside>
+    <article class="markdown"><h2 id="学习顺序与前置知识">学习顺序与前置知识</h2>
+<div class="table-wrap"><table><thead><tr><th>顺序</th><th>主题</th><th>前置知识</th><th>核心产出</th></tr></thead><tbody><tr><td>01</td><td><a href="01-mental-model.html" target="_blank" rel="noopener">心智模型</a></td><td>HTML、基础 JavaScript</td><td>理解声明式 UI、组件树、render 与 commit</td></tr><tr><td>02</td><td><a href="02-jsx-typescript.html" target="_blank" rel="noopener">JSX 与 TypeScript</a></td><td>函数、对象、数组</td><td>搭建 Vite 项目并设计组件类型</td></tr><tr><td>03</td><td><a href="03-components-composition.html" target="_blank" rel="noopener">组件与组合</a></td><td>props、children</td><td>用组合替代继承与过度配置</td></tr><tr><td>04</td><td><a href="04-state-events-forms.html" target="_blank" rel="noopener">状态、事件与表单</a></td><td>不可变更新基础</td><td>实现受控表单与批处理</td></tr><tr><td>05</td><td><a href="05-hooks-deeply.html" target="_blank" rel="noopener">Hooks 深入</a></td><td>闭包、数组、Promise</td><td>理解依赖、ref、Effect 与缓存</td></tr><tr><td>06</td><td><a href="06-state-architecture.html" target="_blank" rel="noopener">状态架构</a></td><td>Context、reducer 概念</td><td>选择局部状态、共享状态与服务端状态</td></tr><tr><td>07</td><td><a href="07-data-fetching.html" target="_blank" rel="noopener">数据请求</a></td><td>Promise、async/await</td><td>处理竞态、取消、Suspense 与错误边界</td></tr><tr><td>08</td><td><a href="08-routing-project.html" target="_blank" rel="noopener">路由与项目组织</a></td><td>组件拆分</td><td>组织嵌套路由与功能模块</td></tr><tr><td>09</td><td><a href="09-performance.html" target="_blank" rel="noopener">性能优化</a></td><td>浏览器 Performance 基础</td><td>用 Profiler 定位并减少渲染工作</td></tr><tr><td>10</td><td><a href="10-concurrent-react.html" target="_blank" rel="noopener">并发 React</a></td><td>事件循环、Promise</td><td>使用 Transition、Deferred 与 Activity</td></tr><tr><td>11</td><td><a href="11-testing-quality.html" target="_blank" rel="noopener">测试与质量</a></td><td>基本 DOM 与语义化 HTML</td><td>编写用户行为测试与可访问性检查</td></tr><tr><td>12</td><td><a href="12-capstone.html" target="_blank" rel="noopener">毕业项目</a></td><td>前 11 篇</td><td>完成任务看板的需求、实现、测试与复盘</td></tr><tr><td>13</td><td><a href="13-react19-actions.html" target="_blank" rel="noopener">React 19 Actions</a></td><td>表单与异步更新</td><td>使用 Action、乐观更新和 ref prop</td></tr><tr><td>14</td><td><a href="14-advanced-patterns.html" target="_blank" rel="noopener">高级模式</a></td><td>ErrorBoundary、Suspense</td><td>掌握 Portal、外部 store、lazy 与组合模式</td></tr><tr><td>15</td><td><a href="15-custom-hooks.html" target="_blank" rel="noopener">自定义 Hook</a></td><td>Hooks 规则</td><td>抽象可测试、无竞态的逻辑</td></tr><tr><td>16</td><td><a href="16-security-maintenance.html" target="_blank" rel="noopener">安全与维护</a></td><td>HTTP、npm 基础</td><td>处理 XSS、hydration、升级与发布质量</td></tr><tr><td>17</td><td><a href="17-ecosystem-boundaries.html" target="_blank" rel="noopener">生态与边界</a></td><td>React 基础架构</td><td>理解框架、状态库、RSC、Native 与编译器</td></tr></tbody></table></div>
+<h2 id="每篇的统一结构">每篇的统一结构</h2>
+<ol>
+<li><strong>你会学到</strong>：先给出可验证的目标。</li>
+<li><strong>成品先行</strong>：先看最终结果或场景，建立目标感。</li>
+<li><strong>分步演进</strong>：从最小可运行版本起步，每步只引入一个新概念。</li>
+<li><strong>问题驱动</strong>：用 bug 或反例引出概念，再给出阶段代码快照。</li>
+<li><strong>配套实验</strong>：操作本地 Demo，先预测再验证。</li>
+<li><strong>常见误区与小挑战</strong>：挑战带验收标准，答案折叠，先自己想再展开。</li>
+<li><strong>自测题与小结</strong>：检验是否能解释，而不只是记得 API。</li>
+</ol>
+<h2 id="建议节奏">建议节奏</h2>
+<ul>
+<li>入门 01—04：每篇 30—45 分钟，边写边运行。</li>
+<li>进阶 05—08：每篇 45—60 分钟，完成一次独立改造。</li>
+<li>高级 09—12：每篇 60—90 分钟，保留性能与测试证据。</li>
+<li>补全 13—17：按项目遇到的问题跳读，再用 API 清单核对。</li>
+</ul>
+<p>完成后进入 <a href="../source/README.html" target="_blank" rel="noopener">React 源码分析</a>，把已经会用的 API 与运行时实现连接起来。</p><div class="article-nav">
+    <span></span>
+    <a class="next" href="../learning/01-mental-model.html">先建立心智模型：React 到底在做什么 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

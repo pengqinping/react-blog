@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="14 篇文章以「先看现象 → 定位源码路径 → 精选短代码 → 断点验证」为线索，保留完整知识点与官方链接。">
+<title>源码解析 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="content">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / 源码解析</div>
+  <h1>React 源码分析：沿一次更新深入运行时 · 15 篇</h1>
+  <p class="lead">14 篇文章以「先看现象 → 定位源码路径 → 精选短代码 → 断点验证」为线索，保留完整知识点与官方链接。</p>
+  <div class="cards"><a class="card" href="../source/00-source-map.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">01</span></div>
+    <h3>React 源码地图：先定位，再下钻</h3>
+    <p>用四层边界解释：为什么 createElement 的入口在 react，Fiber 的实现却在 react-reconciler。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/README.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">02</span></div>
+    <h3>React 源码分析路线：沿一次更新深入运行时</h3>
+    <p>所有源码结论固定到官方标签 v19.2.0，提交 ae74234eae6ebd62f19190731278e20bc1c37d51。文中路径均相</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../source/01-element-jsx.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">03</span></div>
+    <h3>从 JSX 到 Element：元素只是描述</h3>
+    <p>看懂 JSX 编译产物与 jsx/jsxs/jsxDEV 的调用关系。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/02-update-entry.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">04</span></div>
+    <h3>一次更新如何进入 React</h3>
+    <p>区分两条更新入口：root.render 挂到 HostRoot，setState 挂到 Hook 队列。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/03-fiber-tree.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">05</span></div>
+    <h3>Fiber：可中断的工作单元</h3>
+    <p>用 child/sibling/return 三个指针复现一次深度优先遍历。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/04-work-loop.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">06</span></div>
+    <h3>工作循环：beginWork 与 completeWork</h3>
+    <p>用 performUnitOfWork 的两个分支解释「向下」与「向上」是如何交替的。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/05-reconciliation.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">07</span></div>
+    <h3>Reconciliation：Diff、Key 与复用</h3>
+    <p>用 type 与 key 判断新旧节点能否复用，而不是比较对象是否相等。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/06-hooks-state.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">08</span></div>
+    <h3>Hooks 链表与状态队列</h3>
+    <p>解释 Hook 为什么按链表顺序读取，而不是按名字查找。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/07-effects-commit.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">09</span></div>
+    <h3>副作用与三阶段提交</h3>
+    <p>按 before mutation、mutation、layout、passive 四段重建 commit 时间线。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/08-context-ref.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">10</span></div>
+    <h3>Context 传播与 Ref 的挂载</h3>
+    <p>用 readContext/dependencies 解释 Consumer 如何登记依赖。</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../source/09-lanes-scheduler.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">11</span></div>
+    <h3>Lane 优先级与 Scheduler 调度</h3>
+    <p>用位运算表达 pending、suspended、pinged 与 entanglement。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/10-suspense-transition.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">12</span></div>
+    <h3>Suspense 与 Transition 的协作</h3>
+    <p>解释 use(promise) 在 pending 时抛出的是什么，以及谁负责捕获。</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../source/11-ssr-rsc.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">13</span></div>
+    <h3>SSR、Streaming 与 RSC 边界</h3>
+    <p>区分 Fizz 的 HTML/streaming 目标与 Flight 的 RSC 模型载荷目标。</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../source/12-devtools-debugging.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">14</span></div>
+    <h3>DevTools 与真实项目调试：从一次 setState 追到 Reconciler</h3>
+    <p>分清源码调试链路与 DevTools 数据链路，知道它们可以互相印证但不能混同。</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../source/13-build-renderer-boundaries.html">
+    <div class="card-top"><span class="badge dark">v19.2.0</span><span class="num">15</span></div>
+    <h3>构建产物与 Renderer 边界：同一 Reconciler，不同宿主</h3>
+    <p>用 bundles → inlinedHostConfigs → forks → host config 的路径定位「正在构建什么」。</p>
+    <span class="card-link">阅读 →</span>
+  </a></div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

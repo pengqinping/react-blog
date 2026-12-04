@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="为什么 React 用“描述结果”代替“指挥 DOM”">
+<title>先建立心智模型：React 到底在做什么 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../learning/index.html">使用与工程</a> / 先建立心智模型：React 到底在做什么</div>
+  <div class="article-head">
+    <span class="badge green">基础</span>
+    <h1>先建立心智模型：React 到底在做什么</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#先看看你要做出来的东西">先看看你要做出来的东西</a><a href="#第-1-步-一个会显示数字的按钮">第 1 步：一个会显示数字的按钮</a><a href="#第-2-步-为什么连加三次只加了一次">第 2 步：为什么连加三次只加了一次？</a><a href="#第-3-步-一次点击里的两份更新">第 3 步：一次点击里的两份更新</a><a href="#心智模型-状态是输入-界面是输出">心智模型：状态是输入，界面是输出</a><a href="#从一次点击到页面变化">从一次点击到页面变化</a><a href="#第-4-步-派生数据不要另存一份">第 4 步：派生数据不要另存一份</a><a href="#常见误区">常见误区</a><a href="#配套实验-先预测-再点击">配套实验：先预测，再点击</a><a href="#小挑战">小挑战</a><a href="#挑战-1-禁用无效的减少按钮">挑战 1：禁用无效的减少按钮</a><a href="#挑战-2-增加一个只负责展示的摘要组件">挑战 2：增加一个只负责展示的摘要组件</a><a href="#挑战-3-切换用户时重置计数">挑战 3：切换用户时重置计数</a><a href="#自测题">自测题</a><a href="#小结">小结</a></aside>
+    <article class="markdown"><p>你会学到：</p>
+<ul>
+<li>为什么 React 用“描述结果”代替“指挥 DOM”</li>
+<li>组件、props、state，以及一次 render 的快照</li>
+<li>为什么 <code class="inline">setCount</code> 之后，当前函数里读到的还是旧值</li>
+<li>哪些数据应该计算出来，而不是再存一份</li>
+</ul>
+<h2 id="先看看你要做出来的东西">先看看你要做出来的东西</h2>
+<p>下面是一个计数器：显示当前计数和点击次数，可以 <code class="inline">−1</code>、<code class="inline">+1</code>、一次连加 3 次，以及重置。</p>
+<div class="table-wrap"><table><thead><tr><th>操作</th><th>当前计数</th><th>已经点击</th></tr></thead><tbody><tr><td>初始</td><td>0</td><td>0</td></tr><tr><td>点击一次 <code class="inline">+1</code></td><td>1</td><td>1</td></tr><tr><td>再点击两次 <code class="inline">+1</code></td><td>3</td><td>3</td></tr><tr><td>点击一次“连续 +3”</td><td>6</td><td>4</td></tr><tr><td>点击“重置”</td><td>0</td><td>0</td></tr></tbody></table></div>
+<p>它的完整代码在第 3 步给出。现在先别急着理解每一行，我们从一个最小版本开始，一步步走到这里。</p>
+<h2 id="第-1-步-一个会显示数字的按钮">第 1 步：一个会显示数字的按钮</h2>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { useState } from 'react';
+
+export default function Counter() {
+  const [count, setCount] = useState(0);
+  return (
+    &lt;&gt;
+      &lt;output&gt;{count}&lt;/output&gt;
+      &lt;button type=&quot;button&quot; onClick={() =&gt; setCount(count + 1)}&gt;+1&lt;/button&gt;
+    &lt;/&gt;
+  );
+}</code></pre></div>
+<p>把这段代码放进任意 React 19 项目，页面上会出现一个数字和一个按钮。这里发生了两件事：</p>
+<ul>
+<li><code class="inline">useState(0)</code> 让组件记住一个会变化的数据 <code class="inline">count</code>，初始值是 <code class="inline">0</code>。</li>
+<li>点击按钮时，<code class="inline">setCount</code> 安排一次更新；随后 React 用新的 <code class="inline">count</code> 重新执行组件函数，页面上的数字才会变。</li>
+</ul>
+<p><strong>试一试</strong>：把 <code class="inline">useState(0)</code> 改成 <code class="inline">useState(10)</code>，首屏显示的数字会变成 <code class="inline">10</code>。这就是“state 是输入，界面是输出”的最小例子。</p>
+<h2 id="第-2-步-为什么连加三次只加了一次">第 2 步：为什么连加三次只加了一次？</h2>
+<p>现在想让一个按钮一次加 3。最直觉的写法是把上面的逻辑重复三遍：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function handleTriple() {
+  setCount(count + 1);
+  setCount(count + 1);
+  setCount(count + 1);
+}</code></pre></div>
+<p>预测一下：点一次应该得到 <code class="inline">3</code>。实际结果却是 <code class="inline">1</code>。</p>
+<p>原因不是 React 丢掉了两次更新，而是三行代码里的 <code class="inline">count</code> 都来自<strong>同一次 render 的快照</strong>。这次 render 看到的 <code class="inline">count</code> 是 <code class="inline">0</code>，所以三次都排入了“把值设为 <code class="inline">0 + 1</code>”的更新。</p>
+<p>把“我要设成多少”改成“在当前值上做什么”，问题就消失了：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function handleTriple() {
+  setCount(current =&gt; current + 1);
+  setCount(current =&gt; current + 1);
+  setCount(current =&gt; current + 1);
+}</code></pre></div>
+<p><code class="inline">current</code> 不是当前函数里的 <code class="inline">count</code>，而是 React 处理更新队列时拿到的最新值。三次更新会依次基于 <code class="inline">0 → 1 → 2</code> 计算，最终得到 <code class="inline">3</code>。</p>
+<blockquote><strong>注意</strong> <code class="inline">setCount(count + 1)</code> 并非永远错误。一次事件只调用一次、且确实基于这次 render 看到的值计算时，它完全可用。函数式写法更稳妥，尤其是在同一个事件里连续更新或更新值依赖前一次结果时。</blockquote>
+<p>这一步引出了 React 最重要的思考方式：<strong>一次 render 对应一份 props 和 state 快照</strong>。事件处理函数不会因为“未来某次 render 会读到新值”，就改变自己闭包里的旧值。把 state 当成“当前这次函数执行看到的值”，很多看起来诡异的 bug 会立刻变得合理。</p>
+<h2 id="第-3-步-一次点击里的两份更新">第 3 步：一次点击里的两份更新</h2>
+<p>现在给计数器再加一个数字：记录用户点了多少次。两个 state 在同一个事件里更新：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function changeBy(amount: number) {
+  setCount(current =&gt; current + amount);
+  setClickCount(current =&gt; current + 1);
+}</code></pre></div>
+<p>React 会把同一事件里的多次更新<strong>批处理</strong>，通常只进行一次 render 和一次 commit；它不会先显示“计数变了、点击次数没变”的中间画面。批处理不是忽略更新，而是合并处理。</p>
+<p>下面是这一步的完整代码。你可以把它保存为 <code class="inline">Counter.tsx</code> 直接运行，也可以用它核对自己的修改：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { useState } from 'react';
+
+export function Counter() {
+  const [count, setCount] = useState(0);
+  const [clickCount, setClickCount] = useState(0);
+
+  function changeBy(amount: number) {
+    setCount(current =&gt; current + amount);
+    setClickCount(current =&gt; current + 1);
+  }
+
+  function addThreeTimes() {
+    setCount(current =&gt; current + 1);
+    setCount(current =&gt; current + 1);
+    setCount(current =&gt; current + 1);
+    setClickCount(current =&gt; current + 1);
+  }
+
+  function reset() {
+    setCount(0);
+    setClickCount(0);
+  }
+
+  return (
+    &lt;section aria-label=&quot;计数器&quot;&gt;
+      &lt;p&gt;当前计数：{count}&lt;/p&gt;
+      &lt;p&gt;已经点击：{clickCount} 次&lt;/p&gt;
+      &lt;button type=&quot;button&quot; onClick={() =&gt; changeBy(-1)}&gt;−1&lt;/button&gt;
+      &lt;button type=&quot;button&quot; onClick={() =&gt; changeBy(1)}&gt;+1&lt;/button&gt;
+      &lt;button type=&quot;button&quot; onClick={addThreeTimes}&gt;连续 +3&lt;/button&gt;
+      &lt;button type=&quot;button&quot; onClick={reset}&gt;重置&lt;/button&gt;
+    &lt;/section&gt;
+  );
+}</code></pre></div>
+<blockquote><strong>深入一点</strong> 如果把 <code class="inline">initialCount</code> 做成 prop，父组件后来传入新值并不会重置已经挂载的 state——它只参与第一次初始化。确实需要重置时，用明确的“重置”操作，或者用 <code class="inline">key</code> 改变组件身份：<code class="inline">&lt;Counter key={sessionId} /&gt;</code>。</blockquote>
+<h2 id="心智模型-状态是输入-界面是输出">心智模型：状态是输入，界面是输出</h2>
+<p>走完上面三步，可以把组件理解成一个函数：</p>
+<p><strong>界面描述 = <code class="inline">render(props, state)</code></strong></p>
+<p>这里的 <code class="inline">render</code> 不是你手动调用的工具，而是 React 渲染组件时执行的函数体。<code class="inline">props</code> 是父组件传来的配置，<code class="inline">state</code> 是组件自己记住的、会随时间变化的数据。这个等式是思考工具，不是完整的形式化定义；实际界面还受 Context、浏览器环境和组件逻辑影响。</p>
+<p>“声明式”并不意味着不写逻辑。加一、算总价仍然是 JavaScript；变化的是你不再写“找到第三个节点，替换第六个文本”。你写下条件和结果，React 比较前后描述，决定该改哪里。</p>
+<p>一条简单规则可以检查设计：<strong>渲染期间只根据输入计算输出，不执行请求、修改外部变量或直接操作 DOM。</strong> 事件处理函数可以产生更新，但不是 render 的一部分。这样，同一份状态始终对应同一份界面描述，也更容易预测和测试。</p>
+<p>数据通常沿父到子的方向流动：父组件把值放进 props，子组件读取它。子组件不能直接修改收到的 props；需要改变归属在父组件的数据时，调用父组件传下来的回调。这就是“事件向上通知，数据向下传递”。但 state 不必都塞进最顶层：输入框的草稿、弹窗是否打开，通常离使用它的组件最近最合适。</p>
+<h2 id="从一次点击到页面变化">从一次点击到页面变化</h2>
+<p><img src="../diagrams/render-pipeline.svg" alt="一次更新的完整路径" loading="lazy"></p>
+<p>先只看四个大盒子，图中的 Lane 等细节会在源码篇展开：</p>
+<ol>
+<li>浏览器产生点击，React 调用对应的事件处理函数。</li>
+<li>处理函数调用状态更新函数，把更新排入队列；它不会立刻改变当前函数里的变量。</li>
+<li>React 开始 render，根据更新后的状态重新计算组件输出，并比较前后的元素树，这就是协调。</li>
+<li>React 执行 commit，把必要的属性、文本或节点变化写入 DOM。浏览器随后绘制，用户才看到新画面。</li>
+</ol>
+<p>render 与 commit 是两个重要阶段。render 必须保持纯净，因为它可能被重新执行；开发环境的 Strict Mode 也可能额外调用组件函数，帮助你发现不纯行为。commit 是描述已经确定之后的操作阶段。组件函数执行了，不代表 DOM 一定发生变化：前后结果相同时，React 可以复用现有节点。</p>
+<h2 id="第-4-步-派生数据不要另存一份">第 4 步：派生数据不要另存一份</h2>
+<p>假设想在计数器上显示“翻倍后的值”。一种看起来合理的写法是再存一份 state，用 Effect 同步：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">const [doubled, setDoubled] = useState(0);
+
+useEffect(() =&gt; {
+  setDoubled(count * 2);
+}, [count]);</code></pre></div>
+<p>它能工作，但会多出一次渲染：界面先显示旧的 <code class="inline">doubled</code>，Effect 执行后才显示新值；两处数据也可能短暂不一致。直接算出来就好：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">const doubled = count * 2;
+const isEven = count % 2 === 0;</code></pre></div>
+<p>总价、是否为空、筛选后的列表都是同一种情况：能从现有 state 或 props 同步计算的值，就不要再存一份。只有在计算确实昂贵时，才考虑后续章节的缓存工具。</p>
+<h2 id="常见误区">常见误区</h2>
+<div class="table-wrap"><table><thead><tr><th>误区</th><th>更准确的理解</th></tr></thead><tbody><tr><td>React 是替换 HTML 字符串的模板引擎</td><td>组件用逻辑组织状态与界面，React 还负责协调、提交和交互模型</td></tr><tr><td>调用 <code class="inline">setCount</code> 后，下一行一定读到新值</td><td>当前函数仍持有本次 render 的快照</td></tr><tr><td>每次 setter 都立即重绘 DOM</td><td>React 会安排更新并批处理，render 后可能没有 DOM 变化</td></tr><tr><td>组件函数被调用，DOM 就被全部重建</td><td>React 比较描述，尽量复用节点，只提交必要变化</td></tr><tr><td>所有数据放到 App 最方便</td><td>状态应尽量靠近唯一或最小的使用范围</td></tr></tbody></table></div>
+<h2 id="配套实验-先预测-再点击">配套实验：先预测，再点击</h2>
+<p>打开<a href="../examples/CounterDemo.tsx" target="_blank" rel="noopener">计数与快照实验</a>，按下面的顺序操作。先写下预测，再看页面和日志。</p>
+<ol>
+<li>点击“重置”，再点击三次 <code class="inline">+1</code>。预测结果从 <code class="inline">0</code> 逐步变为 <code class="inline">3</code>，日志分别记录事件读到的旧值与更新后的值。</li>
+<li>当前值为 <code class="inline">3</code> 时点击“连续 +3”。预测一次点击安排三次函数式更新，最终显示 <code class="inline">6</code>；日志只有一条“连续提交 3 次 +1”，因为它来自同一个事件。</li>
+<li>当前值为 <code class="inline">6</code> 时点击 <code class="inline">−1</code>，再连续点击两次 <code class="inline">−1</code>。预测依次得到 <code class="inline">5</code>、<code class="inline">4</code>、<code class="inline">3</code>，并比较每条日志里的 before 与 after。</li>
+<li>点击“重置”，再快速交替点击 <code class="inline">+1</code> 和“连续 +3”。中间画面可能被合并，但最终值必须与所有排入队列的更新总和一致。</li>
+<li>在 <code class="inline">CounterDemo.tsx</code> 里把 <code class="inline">changeBy</code> 的 <code class="inline">amount</code> 固定改成 <code class="inline">2</code>，再点 <code class="inline">+1</code> 和 <code class="inline">−1</code>。预测两个按钮的效果，并解释为什么日志里的 <code class="inline">after</code> 也要跟着改。</li>
+</ol>
+<h2 id="小挑战">小挑战</h2>
+<h3 id="挑战-1-禁用无效的减少按钮">挑战 1：禁用无效的减少按钮</h3>
+<p>让 <code class="inline">−1</code> 按钮在计数为 <code class="inline">0</code> 时不可点击，计数大于 <code class="inline">0</code> 时恢复。验收标准：<code class="inline">0</code> 时按钮带 <code class="inline">disabled</code>，点击 <code class="inline">+1</code> 后立刻可用。</p>
+<details class="fold">
+<summary>参考答案</summary>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">&lt;button type=&quot;button&quot; disabled={count === 0} onClick={() =&gt; changeBy(-1)}&gt;
+  −1
+&lt;/button&gt;</code></pre></div>
+<p><code class="inline">disabled</code> 直接由当前 render 的 <code class="inline">count</code> 计算，不需要额外 state。</p>
+</details>
+<h3 id="挑战-2-增加一个只负责展示的摘要组件">挑战 2：增加一个只负责展示的摘要组件</h3>
+<p>新增 <code class="inline">CountSummary</code>，接收 <code class="inline">count</code>，显示翻倍值和奇偶性。验收标准：点击任意按钮后，摘要与计数始终同步，且组件内部没有 <code class="inline">useState</code>。</p>
+<details class="fold">
+<summary>参考答案</summary>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function CountSummary({ count }: { count: number }) {
+  return (
+    &lt;p&gt;
+      翻倍：{count * 2}，{count % 2 === 0 ? '偶数' : '奇数'}
+    &lt;/p&gt;
+  );
+}</code></pre></div>
+<p>摘要完全由 props 推导，所以它不需要拥有状态，也不会与计数器不同步。</p>
+</details>
+<h3 id="挑战-3-切换用户时重置计数">挑战 3：切换用户时重置计数</h3>
+<p>把 <code class="inline">initialCount</code> 改成 prop，然后思考：父组件传入新的 <code class="inline">initialCount</code> 后，计数会重置吗？如果想在切换用户时重置，应该怎么做？</p>
+<details class="fold">
+<summary>参考答案</summary>
+<p>不会。<code class="inline">initialCount</code> 只参与首次初始化，组件已经挂载后，<code class="inline">useState(initialCount)</code> 不会重新读取新 prop。要重置，可以显式调用重置操作，或者改变组件身份：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">&lt;Counter key={user.id} initialCount={0} /&gt;</code></pre></div>
+<p><code class="inline">key</code> 变化会让 React 卸载旧实例、创建新实例，新实例的 state 从新的 <code class="inline">initialCount</code> 开始。</p>
+</details>
+<h2 id="自测题">自测题</h2>
+<p>先自己回答，再展开答案。</p>
+<ol>
+<li>为什么说 React 不只是模板引擎？</li>
+<li><code class="inline">setCount(count + 1)</code> 连续调用三次，为什么不能可靠得到三？</li>
+<li>render 与 commit 的区别是什么？</li>
+<li>父组件重新 render 时，子组件的 state 一定丢失吗？</li>
+</ol>
+<details class="fold">
+<summary>查看答案</summary>
+<ol>
+<li>模板通常只解决文本到标记的替换；React 用组件和状态描述交互界面，还管理更新调度、协调、提交以及组件身份。</li>
+<li>三次都可能读到同一次 render 的旧 <code class="inline">count</code>。使用 <code class="inline">setCount(current =&gt; current + 1)</code> 才能依次基于队列中的新值计算。</li>
+<li>render 根据输入计算新的界面描述，应当纯净；commit 把已确定的差异写入 DOM，是页面真正发生节点变化的阶段。</li>
+<li>不一定。只要组件在同一位置、身份和结构保持稳定，state 通常保留；卸载或改变 <code class="inline">key</code> 等身份因素才会导致重建。</li>
+</ol>
+</details>
+<h2 id="小结">小结</h2>
+<p>把 React 想成“根据状态计算界面，再提交必要差异”的系统，而不是一组 DOM 操作封装。状态放在合适的位置，事件负责提出更新，render 保持纯净，能从状态算出来的值就不要再存一份——做到这些，你就能解释大多数基础界面的行为。</p>
+<p>下一篇 <a href="02-jsx-typescript.html" target="_blank" rel="noopener">JSX、TypeScript 与工程环境</a> 会拆开这些尖括号，说明它们如何变成 React 元素，以及类型如何帮助你少犯错误。也可以先返回<a href="README.html" target="_blank" rel="noopener">学习路线</a>，按顺序完成实验与练习。</p><section class="demo-section">
+    <div class="demo-head"><h2>动手试试 · 状态快照与批处理</h2><a class="demo-open" href="../demos/demo-counter.html" target="_blank" rel="noopener">全屏打开 ↗</a></div>
+    <iframe class="demo-frame" src="../demos/demo-counter.html" title="状态快照与批处理" loading="lazy"></iframe>
+    <p class="demo-tip">这是一个可以直接点击、输入的真实交互页面。</p>
+  </section><div class="article-nav">
+    <a class="prev" href="../learning/README.html">← React 学习路线：从入门到高级</a>
+    <a class="next" href="../learning/02-jsx-typescript.html">JSX、TypeScript 与工程环境 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

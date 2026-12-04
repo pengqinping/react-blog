@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="用 child/sibling/return 三个指针复现一次深度优先遍历。">
+<title>Fiber：可中断的工作单元 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../source/index.html">源码解析</a> / Fiber：可中断的工作单元</div>
+  <div class="article-head">
+    <span class="badge dark">v19.2.0</span>
+    <h1>Fiber：可中断的工作单元</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#你会学到">你会学到</a><a href="#先看现象-同一个组件-调试器里出现了两个-fiber">先看现象：同一个组件，调试器里出现了两个 Fiber</a><a href="#阅读前">阅读前</a><a href="#架构图-用三个指针表示树">架构图：用三个指针表示树</a><a href="#真实源码路径和函数表">真实源码路径和函数表</a><a href="#精选短代码-复用-wip-时重置本轮效果">精选短代码：复用 WIP 时重置本轮效果</a><a href="#字段分四组理解">字段分四组理解</a><a href="#调用链-一次深度优先访问">调用链：一次深度优先访问</a><a href="#字段在生命周期中的变化">字段在生命周期中的变化</a><a href="#双缓冲不是每次深拷贝">双缓冲不是每次深拷贝</a><a href="#current-与-wip-两棵树-两套角色">current 与 WIP：两棵树，两套角色</a><a href="#flags-不是旧版-effect-list">flags 不是旧版 effect list</a><a href="#fiberroot-与-hostroot-fiber-不是同一对象">FiberRoot 与 HostRoot Fiber 不是同一对象</a><a href="#配套教学-demo-操作与预测">配套教学 demo：操作与预测</a><a href="#用-dev-server-breakpoint-console-验证">用 dev server breakpoint/console 验证</a><a href="#常见误解">常见误解</a><a href="#小挑战">小挑战</a><a href="#自测题-先自己想-再展开答案">自测题（先自己想，再展开答案）</a><a href="#小结">小结</a><a href="#源码延伸阅读">源码延伸阅读</a></aside>
+    <article class="markdown"><h2 id="你会学到">你会学到</h2>
+<ul>
+<li>用 <code class="inline">child</code>/<code class="inline">sibling</code>/<code class="inline">return</code> 三个指针复现一次深度优先遍历。</li>
+<li>读懂 <code class="inline">FiberNode</code> 的四组字段：身份类型、输入输出、工作位置、效果优先级。</li>
+<li>解释 <code class="inline">createWorkInProgress</code> 如何复用 alternate 并清空上一轮动态效果。</li>
+<li>区分 FiberRoot 与 HostRoot Fiber，以及 <code class="inline">flags</code> 与旧版 effect list 的差别。</li>
+</ul>
+<h2 id="先看现象-同一个组件-调试器里出现了两个-fiber">先看现象：同一个组件，调试器里出现了两个 Fiber</h2>
+<p>Profiler 里同一个组件出现两条记录；断点里两个 Fiber 的 <code class="inline">type</code> 相同，地址却不同；在 <code class="inline">root.current = finishedWork</code> 前后，同一个 DOM 节点对应的 Fiber 引用发生了切换。这正是双缓冲在工作，而不是组件被创建了两次。</p>
+<h2 id="阅读前">阅读前</h2>
+<p>递归调用组件很直观，但递归栈会随树深度增长，也难以在任意函数边界暂停。Fiber 把一次组件工作拆成显式节点，并用 <code class="inline">child/sibling/return</code> 三个指针保存遍历位置。React 不需要为整棵组件树保留一条 JavaScript 调用栈，就能继续上次离开的工作单元。</p>
+<p>阅读前应理解链表、树、栈和位运算。Element 是输入描述，Fiber 是 React 的工作结构；一个组件在不同阶段可能对应 current 与 WIP 两个 Fiber。本章以 <code class="inline">v19.2.0</code> 的 <code class="inline">ReactFiber.js</code>、<code class="inline">ReactInternalTypes.js</code> 和 <code class="inline">ReactFiberFlags.js</code> 为基准。</p>
+<h2 id="架构图-用三个指针表示树">架构图：用三个指针表示树</h2>
+<p><img src="../diagrams/fiber-tree.svg" alt="Fiber 节点与链表结构" loading="lazy"></p>
+<div class="code-block"><pre><code>          return
+HostRoot ───────► App
+  │               │ child
+  │               ▼
+  │             Header ──sibling──► List ──sibling──► Footer
+  │                              │ child
+  │                              ▼
+  │                            ItemA ──sibling──► ItemB
+  │
+  └── current.alternate ── WIP.alternate ── current</code></pre></div>
+<p><code class="inline">return</code> 是完成当前工作后回到的节点，可理解为当前树中的父节点；<code class="inline">child</code> 指向第一个孩子；<code class="inline">sibling</code> 指向下一个兄弟。没有 <code class="inline">parent</code> 字段。深度优先时先进入 child；孩子完成后沿 sibling 前进；没有 sibling 时不断沿 return 上溯。</p>
+<h2 id="真实源码路径和函数表">真实源码路径和函数表</h2>
+<p>先读 <code class="inline">FiberNode</code> 字段初始化 → <code class="inline">createWorkInProgress</code> 复用 → <code class="inline">ReactFiberFlags</code> 阶段 mask；不要把 <code class="inline">tag</code> 当成组件名。</p>
+<div class="table-wrap"><table><thead><tr><th>相对路径</th><th>函数或类型</th><th>职责</th></tr></thead><tbody><tr><td><code class="inline">packages/react-reconciler/src/ReactFiber.js</code></td><td><code class="inline">FiberNode</code></td><td>初始化单个 Fiber 的全部核心字段</td></tr><tr><td><code class="inline">packages/react-reconciler/src/ReactFiber.js</code></td><td><code class="inline">createFiber</code></td><td>按 tag、props、key、mode 创建节点</td></tr><tr><td><code class="inline">packages/react-reconciler/src/ReactFiber.js</code></td><td><code class="inline">createWorkInProgress</code></td><td>复用 alternate，建立双缓冲工作节点</td></tr><tr><td><code class="inline">packages/react-reconciler/src/ReactInternalTypes.js</code></td><td><code class="inline">Fiber</code></td><td>权威字段语义与类型说明</td></tr><tr><td><code class="inline">packages/react-reconciler/src/ReactInternalTypes.js</code></td><td><code class="inline">BaseFiberRootProperties</code></td><td>FiberRoot 的 current 与调度字段</td></tr><tr><td><code class="inline">packages/react-reconciler/src/ReactWorkTags.js</code></td><td><code class="inline">FunctionComponent</code>、<code class="inline">HostRoot</code> 等</td><td>区分节点类型</td></tr><tr><td><code class="inline">packages/react-reconciler/src/ReactFiberFlags.js</code></td><td><code class="inline">Placement</code>、<code class="inline">Update</code>、<code class="inline">Passive</code> 等</td><td>标记本节点或子树需要的提交工作</td></tr><tr><td><code class="inline">packages/react-reconciler/src/ReactFiberFlags.js</code></td><td><code class="inline">MutationMask</code>、<code class="inline">LayoutMask</code>、<code class="inline">StaticMask</code></td><td>按阶段筛选 flags</td></tr></tbody></table></div>
+<p>tag 决定 beginWork/completeWork 如何解释 <code class="inline">stateNode</code>、<code class="inline">memoizedState</code> 和 <code class="inline">updateQueue</code>。例如 HostRoot 的 stateNode 是 FiberRoot，HostComponent 的 stateNode 通常是宿主实例，函数组件状态则通过 Hook 链表组织。不能用一套字段类型解释所有 tag。</p>
+<h2 id="精选短代码-复用-wip-时重置本轮效果">精选短代码：复用 WIP 时重置本轮效果</h2>
+<p>这段只做一件事：复用 alternate 时重置 <code class="inline">flags</code>、<code class="inline">subtreeFlags</code>、<code class="inline">deletions</code>，让上一轮效果不泄漏到本轮。</p>
+<p>源文件：<code class="inline">packages/react-reconciler/src/ReactFiber.js</code></p>
+<div class="code-block"><div class="code-lang">js</div><pre><code class="language-javascript">} else {
+  workInProgress.pendingProps = pendingProps;
+  // Needed because Blocks store data on type.
+  workInProgress.type = current.type;
+
+  // We already have an alternate.
+  // Reset the effect tag.
+  workInProgress.flags = NoFlags;
+
+  // The effects are no longer valid.
+  workInProgress.subtreeFlags = NoFlags;
+  workInProgress.deletions = null;</code></pre></div>
+<p>首次没有 alternate 时，<code class="inline">createWorkInProgress</code> 会创建节点，复制 <code class="inline">elementType/type/stateNode</code>，并让两个 Fiber 的 alternate 相互指向。已有 alternate 时则重置效果字段。后续它复制 child、memoized props/state/queue、lanes，并克隆 dependencies，因为 render 会修改依赖对象。static flags 被保留，本轮动态效果被清空。</p>
+<h2 id="字段分四组理解">字段分四组理解</h2>
+<p><strong>身份与类型。</strong> <code class="inline">tag</code> 表示工作种类；<code class="inline">key</code> 是兄弟节点身份；<code class="inline">elementType</code> 保存协调时用于比较的类型；<code class="inline">type</code> 是解析后的函数、类或宿主类型。二者在 lazy、热更新等场景可能不同，因此不能只比较 type 就重写全部身份规则。<code class="inline">index</code> 记录兄弟位置，常在缺少稳定 key 时参与匹配。</p>
+<p><strong>输入与输出。</strong> <code class="inline">pendingProps</code> 是本轮输入，<code class="inline">memoizedProps</code> 是生成当前输出所使用的 props。<code class="inline">memoizedState</code> 是已记忆状态，<code class="inline">updateQueue</code> 保存待处理更新，<code class="inline">dependencies</code> 记录 context、事件等依赖。它们不是开发调试快照，而是 render 与 commit 的工作数据。</p>
+<p><strong>工作位置。</strong> <code class="inline">return/child/sibling</code> 构成显式遍历栈；<code class="inline">ref/refCleanup</code> 保存引用处理；<code class="inline">stateNode</code> 的含义随 tag 改变。当前工作单元保存在 reconciler 的工作循环状态里，不是 Fiber 上一个永远叫 <code class="inline">isWorking</code> 的布尔值。</p>
+<p><strong>效果与优先级。</strong> <code class="inline">flags</code> 描述当前节点要做的工作，<code class="inline">subtreeFlags</code> 汇总后代效果，<code class="inline">deletions</code> 保存待删除孩子。<code class="inline">lanes</code> 表示节点自身更新，<code class="inline">childLanes</code> 是后代工作的汇总信号。commit 可以根据 mask 跳过没有相关工作的整片子树。</p>
+<h2 id="调用链-一次深度优先访问">调用链：一次深度优先访问</h2>
+<p>假设 App 有 Header、List、Footer 三个 sibling，List 下有 ItemA、ItemB。工作循环先 begin App，再 begin Header；Header 没有 child，于是 complete Header，随后进入 List。List begin 后进入 ItemA，ItemA complete 后访问 ItemB；ItemB complete 后，List 没有更多 sibling，便沿 return 回到 App 继续 complete List，然后访问 Footer。</p>
+<p>这个顺序可以概括为“先序进入、后序完成”。begin 阶段处理当前节点的输入与孩子生成，complete 阶段处理当前节点的收尾与祖先汇总。它不是广度优先，也不是按组件在源码中的书写行号排序。链表指针让循环用少量变量保存当前位置，避免为每个节点建立新的递归帧。</p>
+<p>遇到 suspend 或 error 时，正常 complete 路径会切换到 unwind。<code class="inline">unwindUnitOfWork</code> 沿 return 寻找能处理的边界，并可能重新进入 begin 阶段。因此，“所有节点都会 begin 后 complete”只是正常完成路径；异常路径需要结合 Incomplete、DidCapture 和边界逻辑理解。</p>
+<h2 id="字段在生命周期中的变化">字段在生命周期中的变化</h2>
+<p>FiberNode 构造时初始化 tag、key、指针、props、lanes、flags 与 alternate。创建 WIP 时，<code class="inline">createWorkInProgress</code> 复用 current.alternate，复制类型身份、stateNode、child、memoized state、queue 和 lanes，同时清掉上一轮动态效果。pendingProps 则代表本轮新输入。</p>
+<p>进入 beginWork 后，当前节点会按分支处理 props、更新队列和 context。函数组件可能执行 renderWithHooks，HostRoot 会处理根 element；没有工作的节点可能 bailout。完成孩子协调后，新 child/sibling 链表已经形成，但还未提交给用户。</p>
+<p>进入 completeWork 后，节点按 tag 完成宿主实例准备或状态收尾，<code class="inline">bubbleProperties</code> 把后代 lanes 与 flags 汇总到祖先。commit 时再依据这些信息执行具体工作。静态 flags 可以跨渲染存在，动态 Placement、Update、ChildDeletion 等只服务一次提交，不能把上一轮 flags 原样带到下一轮。</p>
+<h2 id="双缓冲不是每次深拷贝">双缓冲不是每次深拷贝</h2>
+<p>current 与 WIP 互为 alternate，很多不可变或共享信息可以直接复用，例如解析后的 type 与 stateNode。需要本轮修改的字段则在 WIP 上更新；dependencies 还要克隆，因为 render 会改变其 lanes 和 context 链。这个策略减少分配，但也意味着调试时必须清楚自己正在看 current 还是 WIP。</p>
+<p>只比较两个 Fiber 的地址，不能判断组件是否重新渲染；只比较 memoizedProps，也不能判断子树是否有更新。至少要结合 tag、lanes、childLanes、flags 和当前执行阶段。 DevTools 展示的组件概念，也不应直接映射为某一个 Fiber 对象。</p>
+<p>开发构建的 <code class="inline">_debugHookTypes</code> 可帮助检查 Hook 顺序，<code class="inline">_debugOwner/_debugStack</code> 帮助追踪创建者；这些字段不会进入生产业务契约。profiling 开启时，actualDuration 等字段记录耗时，但 bailout 与克隆会改变统计口径，不能把单个数值当成组件固定成本。</p>
+<h2 id="current-与-wip-两棵树-两套角色">current 与 WIP：两棵树，两套角色</h2>
+<p><code class="inline">root.current</code> 指向已提交的 HostRoot Fiber。新 render 在 <code class="inline">prepareFreshStack</code> 中通过 <code class="inline">createWorkInProgress(root.current, null)</code> 建立候选根。随着协调向下进行，子 Fiber 也创建或复用各自的 alternate。</p>
+<p>current 与 WIP 的 <code class="inline">alternate</code> 相互引用，形成“双缓冲池”。render 期间应读取 current 作为基线、写入 WIP；commit 的 mutation 阶段执行 <code class="inline">root.current = finishedWork</code>，候选树才成为当前树。下次更新通常复用另一套对象，而不是每帧为所有节点重新分配。</p>
+<p>这也是“可中断”的基础之一：未提交的 WIP 可以被丢弃或重建，current 仍保持已提交视图。可中断不等于每个函数都能安全暂停；React 依靠一致的工作循环、状态与调度协议管理恢复。</p>
+<h2 id="flags-不是旧版-effect-list">flags 不是旧版 effect list</h2>
+<p>19.2.0 用 flags、subtreeFlags 和 deletions 表达提交工作。<code class="inline">Placement</code> 表示插入或移动，<code class="inline">Update</code> 表示宿主属性等更新，<code class="inline">ChildDeletion</code> 表示删除孩子，<code class="inline">Passive</code> 表示 passive effect，<code class="inline">Snapshot</code> 用于提交前快照。<code class="inline">bubbleProperties</code> 在 complete 阶段把孩子效果汇总给父节点。</p>
+<p>因此，不应再以旧文章的 <code class="inline">firstEffect/nextEffect</code> 单向 effect 链解释当前版本。开发构建还可能包含 <code class="inline">PlacementDEV</code>、<code class="inline">MountLayoutDev</code> 等开发标记，以及 <code class="inline">_debugOwner</code>、<code class="inline">_debugStack</code>、<code class="inline">_debugHookTypes</code> 等字段；生产构建没有相同调试契约。</p>
+<h2 id="fiberroot-与-hostroot-fiber-不是同一对象">FiberRoot 与 HostRoot Fiber 不是同一对象</h2>
+<p>FiberRoot 保存整个根容器的调度信息，HostRoot Fiber 是这棵树的工作节点。二者通过 <code class="inline">root.current</code> 与 HostRoot.stateNode 相互引用。讨论 pendingLanes、callbackNode、错误回调时应看 FiberRoot；讨论 tag、memoizedState、child 和 flags 时应看 Fiber。混淆二者会让 root.current 看起来像“当前 DOM 容器”，也会误以为每个子组件都有自己的 FiberRoot。</p>
+<h2 id="配套教学-demo-操作与预测">配套教学 demo：操作与预测</h2>
+<p>先预测：无 child 的节点 complete 后先访问 sibling 还是沿 return 上溯？再打开 FiberTreeDemo 单步走一遍。</p>
+<p>打开 <code class="inline">../examples/FiberTreeDemo.tsx</code>，从根单步执行 beginWork 与 completeWork。预测下一次 <code class="inline">workInProgress</code>：beginWork 产生 child 时向下；没有 child 时进入 complete；complete 后优先 sibling，再沿 return 上溯。观察一个节点 complete 后，哪些 lanes 或 flags 汇总到父节点。</p>
+<p>demo 用小型链表模拟深度优先顺序和效果汇总，不是 reconciler 源码，也不展示完整 DOM、Lane 抢占或异常恢复。它适合回答“下一步访问谁”，不应回答“真实 React 何时暂停”。</p>
+<h2 id="用-dev-server-breakpoint-console-验证">用 dev server breakpoint/console 验证</h2>
+<p>在开发服务器 Sources 中搜索 <code class="inline">createWorkInProgress</code>，暂停时比较 <code class="inline">current === workInProgress.alternate</code>、两者 tag/key/type 是否一致，以及 flags、lanes 的复制或重置。继续到 <code class="inline">completeUnitOfWork</code>，观察 child、sibling、return 的变化。</p>
+<p>Console 中最可靠的对象来自断点作用域，不建议依赖 DOM 上未公开的内部属性。记录 current 与 WIP 的引用，在 <code class="inline">root.current = finishedWork</code> 处再次比较，能验证“提交前不变，提交后切换”。若调试构建中开启 profiling，还可观察 actualDuration 等字段；生产环境不能期待这些字段存在。</p>
+<h2 id="常见误解">常见误解</h2>
+<ul>
+<li><strong>Fiber 是组件实例。</strong> 不完全是。它是可复用工作结构，同一组件可有 current/WIP 两个版本。</li>
+<li><strong>return 永远等于逻辑父节点。</strong> 它是当前处理树的返回地址，源码特意使用“effectively the parent”的表述。</li>
+<li><strong>flags 表示节点当前是否忙碌。</strong> 错。它们主要描述需要完成的提交效果。</li>
+<li><strong>每次更新都复制整棵 Fiber 树。</strong> alternate 池会复用节点，但 render 逻辑仍要判断哪些工作需要执行。</li>
+<li><strong>开发调试字段可以用于生产业务。</strong> 不可以，它们不是稳定公共 API。</li>
+</ul>
+<h2 id="小挑战">小挑战</h2>
+<details class="fold">
+<summary>挑战 1：没有 sibling 的节点完成后，工作循环如何回到祖先？</summary>
+<p><strong>验收标准</strong>：能按 <code class="inline">completeUnitOfWork</code> 的顺序说出：先 sibling，没有则沿 <code class="inline">return</code> 上溯，直到找到未处理兄弟或到达根。</p>
+<p><strong>参考答案</strong>：沿 <code class="inline">return</code> 链逐层上溯；每到一个祖先先检查是否还有未处理的 sibling，有则转入该兄弟，没有则继续上溯，到达根后结束。</p>
+</details>
+<details class="fold">
+<summary>挑战 2：一个 Fiber 的 <code class="inline">flags</code> 非 0，能否说明它「正在忙碌」？</summary>
+<p><strong>验收标准</strong>：能指出 flags 描述的是需要提交的副作用，忙碌状态不在 Fiber 的布尔字段上，而由工作循环状态维护。</p>
+<p><strong>参考答案</strong>：不能。<code class="inline">Placement</code>/<code class="inline">Update</code>/<code class="inline">ChildDeletion</code> 等是提交阶段要做的工作；当前工作单元保存在 reconciler 的工作循环状态里。</p>
+</details>
+<h2 id="自测题-先自己想-再展开答案">自测题（先自己想，再展开答案）</h2>
+<details class="fold">
+<summary>没有 sibling 时如何回到祖先？</summary>
+<p><strong>题目</strong>：没有 sibling 时如何回到祖先？</p>
+<p><strong>答案</strong>：沿 return 链上溯，直到找到有未处理 sibling 的节点或到达根。</p>
+</details>
+<details class="fold">
+<summary>pendingProps 与 memoizedProps 有何区别？</summary>
+<p><strong>题目</strong>：pendingProps 与 memoizedProps 有何区别？</p>
+<p><strong>答案</strong>：前者是本轮输入，后者是生成已记忆输出所用的 props。</p>
+</details>
+<details class="fold">
+<summary>lanes 与 childLanes 呢？</summary>
+<p><strong>题目</strong>：lanes 与 childLanes 呢？</p>
+<p><strong>答案</strong>：前者记录节点自身待处理工作，后者汇总后代 lanes。</p>
+</details>
+<details class="fold">
+<summary>alternate 的作用是什么？</summary>
+<p><strong>题目</strong>：alternate 的作用是什么？</p>
+<p><strong>答案</strong>：与 current 配对形成双缓冲，支持 WIP 复用与未提交工作隔离。</p>
+</details>
+<details class="fold">
+<summary>为什么不能用旧 effect 链描述 19.2.0？</summary>
+<p><strong>题目</strong>：为什么不能用旧 effect 链描述 19.2.0？</p>
+<p><strong>答案</strong>：当前实现通过 flags/subtreeFlags/deletions 与阶段 mask 收集和跳过提交工作。</p>
+</details>
+<h2 id="小结">小结</h2>
+<ul>
+<li>Fiber 是显式工作节点，三个指针把递归栈变成可暂停的链表遍历。</li>
+<li>current 是已提交树，WIP 是候选树；alternate 池复用节点，不做整树深拷贝。</li>
+<li><code class="inline">pendingProps</code> 是本轮输入，<code class="inline">memoizedProps</code> 是产出所用输入；<code class="inline">lanes</code>/<code class="inline">childLanes</code> 分别记录自身与后代工作。</li>
+<li>19.2.0 用 <code class="inline">flags</code>/<code class="inline">subtreeFlags</code>/<code class="inline">deletions</code> 与阶段 mask 收集提交工作，不再是旧版 effect list。</li>
+</ul>
+<h2 id="源码延伸阅读">源码延伸阅读</h2>
+<ul>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/ReactFiber.js" target="_blank" rel="noopener">FiberNode 与 createWorkInProgress</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/ReactInternalTypes.js" target="_blank" rel="noopener">Fiber 与 FiberRoot 类型说明</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/ReactWorkTags.js" target="_blank" rel="noopener">Fiber tag 枚举</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/ReactFiberFlags.js" target="_blank" rel="noopener">Effect flags 与阶段 mask</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/ReactFiberWorkLoop.js" target="_blank" rel="noopener">工作循环中的指针移动</a></li>
+</ul><section class="demo-section">
+    <div class="demo-head"><h2>动手试试 · Fiber 深度优先遍历</h2><a class="demo-open" href="../demos/demo-fiber-tree.html" target="_blank" rel="noopener">全屏打开 ↗</a></div>
+    <iframe class="demo-frame" src="../demos/demo-fiber-tree.html" title="Fiber 深度优先遍历" loading="lazy"></iframe>
+    <p class="demo-tip">这是一个可以直接点击、输入的真实交互页面。</p>
+  </section><div class="article-nav">
+    <a class="prev" href="../source/02-update-entry.html">← 一次更新如何进入 React</a>
+    <a class="next" href="../source/04-work-loop.html">工作循环：beginWork 与 completeWork →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

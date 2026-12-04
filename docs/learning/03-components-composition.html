@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="如何按“数据归属”和“变化边界”划分组件">
+<title>组件设计：组合优于配置与继承 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../learning/index.html">使用与工程</a> / 组件设计：组合优于配置与继承</div>
+  <div class="article-head">
+    <span class="badge green">基础</span>
+    <h1>组件设计：组合优于配置与继承</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#先看看你要做出来的东西">先看看你要做出来的东西</a><a href="#第-1-步-展示组件只负责显示和通知">第 1 步：展示组件只负责显示和通知</a><a href="#第-2-步-用-children-代替一堆配置开关">第 2 步：用 `children` 代替一堆配置开关</a><a href="#第-3-步-用-bug-理解-key">第 3 步：用 bug 理解 `key`</a><a href="#第-4-步-把三块拼起来">第 4 步：把三块拼起来</a><a href="#常见误区">常见误区</a><a href="#配套实验-观察组合结构如何影响交互">配套实验：观察组合结构如何影响交互</a><a href="#小挑战">小挑战</a><a href="#挑战-1-移除一行">挑战 1：移除一行</a><a href="#挑战-2-提取商品网格">挑战 2：提取商品网格</a><a href="#挑战-3-给面板加具名插槽">挑战 3：给面板加具名插槽</a><a href="#自测题">自测题</a><a href="#小结">小结</a></aside>
+    <article class="markdown"><p>你会学到：</p>
+<ul>
+<li>如何按“数据归属”和“变化边界”划分组件</li>
+<li>为什么 props 只读、回调向上，子组件不能自己改共享数据</li>
+<li><code class="inline">children</code> 如何让容器管布局、调用者管内容</li>
+<li><code class="inline">key</code> 如何决定列表项身份，以及为什么下标不可靠</li>
+</ul>
+<h2 id="先看看你要做出来的东西">先看看你要做出来的东西</h2>
+<p>一个小购物车：左侧是商品卡片，右侧是购物车面板。点击“加入购物车”后，商品区不变，右侧多一行或数量加一，合计随之更新。</p>
+<div class="code-block"><pre><code>App（拥有 cartLines）
+├── ProductCard  × 2       展示商品，触发 onAdd
+└── CartPanel              提供标题和布局，内容由 children 决定
+    └── CartRow × N        展示单行，触发 onIncrease</code></pre></div>
+<div class="table-wrap"><table><thead><tr><th>操作</th><th>购物车</th><th>合计</th></tr></thead><tbody><tr><td>初始</td><td>空</td><td>¥0.00</td></tr><tr><td>加入“React 小册”一次</td><td>1 行，数量 1</td><td>¥59.00</td></tr><tr><td>再加入一次</td><td>仍 1 行，数量 2</td><td>¥118.00</td></tr><tr><td>加入“马克杯”</td><td>2 行</td><td>¥153.00</td></tr></tbody></table></div>
+<p>完整代码在第 4 步。我们先从一个商品卡片开始，逐步走到这里。</p>
+<h2 id="第-1-步-展示组件只负责显示和通知">第 1 步：展示组件只负责显示和通知</h2>
+<p>先写一个只显示商品信息的卡片：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">type Product = {
+  productId: string;
+  name: string;
+  price: number;
+};
+
+export function ProductCard({ product }: { product: Product }) {
+  return (
+    &lt;article&gt;
+      &lt;h3&gt;{product.name}&lt;/h3&gt;
+      &lt;p&gt;¥{product.price.toFixed(2)}&lt;/p&gt;
+      &lt;button type=&quot;button&quot;&gt;加入购物车&lt;/button&gt;
+    &lt;/article&gt;
+  );
+}</code></pre></div>
+<p>现在按钮还没有动作。要让父组件知道“用户点了加入”，加一个回调 prop：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">type ProductCardProps = {
+  product: Product;
+  onAdd: (product: Product) =&gt; void;
+};
+
+export function ProductCard({ product, onAdd }: ProductCardProps) {
+  return (
+    &lt;article&gt;
+      &lt;h3&gt;{product.name}&lt;/h3&gt;
+      &lt;p&gt;¥{product.price.toFixed(2)}&lt;/p&gt;
+      &lt;button type=&quot;button&quot; onClick={() =&gt; onAdd(product)}&gt;
+        加入购物车
+      &lt;/button&gt;
+    &lt;/article&gt;
+  );
+}</code></pre></div>
+<p><code class="inline">ProductCard</code> 不知道购物车在哪里，也不知道该覆盖还是新增一行。它只负责“显示并通知”，父组件决定规则。这样同一个展示组件也能用于收藏夹或待办列表。</p>
+<blockquote><strong>注意</strong> 不要在子组件里写 <code class="inline">product.price = 99</code> 或 <code class="inline">cartLines.push(line)</code>。props 是只读输入，形成一次 render 的快照；直接修改会让新旧快照指向同一份被破坏的数据。需要改变归属在父组件的数据时，调用 <code class="inline">onAdd</code> 之类的回调。</blockquote>
+<h2 id="第-2-步-用-children-代替一堆配置开关">第 2 步：用 <code class="inline">children</code> 代替一堆配置开关</h2>
+<p>假设购物车面板要支持标题、正文、页脚，以及“是否显示边框”“按钮放左边还是右边”。用 props 堆出来会变成这样：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">type CardProps = {
+  title: string;
+  body: ReactNode;
+  footer: ReactNode;
+  dense?: boolean;
+  bordered?: boolean;
+  alignFooter?: 'left' | 'right';
+};</code></pre></div>
+<p>每加一种需求就多一个布尔值，组件内部的互斥分支越来越多。更简单的做法是把内容作为子节点传进去：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import type { ReactNode } from 'react';
+
+type CartPanelProps = {
+  title: string;
+  children: ReactNode;
+};
+
+export function CartPanel({ title, children }: CartPanelProps) {
+  return (
+    &lt;aside aria-label={title}&gt;
+      &lt;h2&gt;{title}&lt;/h2&gt;
+      {children}
+    &lt;/aside&gt;
+  );
+}</code></pre></div>
+<p>调用者决定里面放什么：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">&lt;CartPanel title=&quot;购物车&quot;&gt;
+  &lt;p&gt;购物车还是空的&lt;/p&gt;
+  &lt;strong&gt;合计：¥0.00&lt;/strong&gt;
+&lt;/CartPanel&gt;</code></pre></div>
+<p>容器负责结构和样式，调用者负责内容。<code class="inline">children</code> 可以是文本、多个元素或另一棵组件树，不限于一个元素。也可以额外提供具名插槽（例如 <code class="inline">footer</code> prop），但不要提前设计所有可插位置。</p>
+<blockquote><strong>深入一点</strong> 组合优于配置不是绝对禁令。稳定的少量变体用 props 表达很自然；真正的问题出现在布尔值组合爆炸、组件内部充满互斥分支时。函数组件也不需要靠类继承获得复用，组合通常更直接。</blockquote>
+<h2 id="第-3-步-用-bug-理解-key">第 3 步：用 bug 理解 <code class="inline">key</code></h2>
+<p>购物车行要渲染成列表。用数组下标作 key 看起来最省事：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">{lines.map((line, index) =&gt; (
+  &lt;CartRow key={index} line={line} onIncrease={increaseQuantity} /&gt;
+))}</code></pre></div>
+<p>只追加时似乎没问题。但如果删除第一行，原本的第 2 行下标变成 0，React 会把它当作“同一个节点更新”，而不是“删掉一个、移动另一个”。这一行里如果有输入焦点、展开状态或动画，就会跟错数据。</p>
+<p>改用稳定的业务 ID：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">{lines.map(line =&gt; (
+  &lt;CartRow
+    key={line.productId}
+    line={line}
+    onIncrease={increaseQuantity}
+  /&gt;
+))}</code></pre></div>
+<p><code class="inline">key</code> 不是普通 prop，不会传给组件；React 只用它判断前后元素是否代表同一个身份。它只要求同一组兄弟节点之间唯一，不要求整棵树全局唯一。随机数更不能作为 key，因为每次 render 都会制造新身份。</p>
+<p>确实想让某个区域随身份彻底重置时，可以有意改变 key；但那是明确的设计手段，不应成为每次更新的默认操作。</p>
+<h2 id="第-4-步-把三块拼起来">第 4 步：把三块拼起来</h2>
+<p>下面是完整可运行的 <code class="inline">App.tsx</code>。共享状态只留在 <code class="inline">App</code>，展示组件通过 props 和回调与它通信。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { useState, type ReactNode } from 'react';
+
+type Product = {
+  productId: string;
+  name: string;
+  price: number;
+};
+
+type CartLine = {
+  productId: string;
+  name: string;
+  price: number;
+  quantity: number;
+};
+
+const products: Product[] = [
+  { productId: 'book', name: 'React 小册', price: 59 },
+  { productId: 'cup', name: '马克杯', price: 35 },
+];
+
+function formatPrice(price: number) {
+  return `¥${price.toFixed(2)}`;
+}
+
+type ProductCardProps = {
+  product: Product;
+  onAdd: (product: Product) =&gt; void;
+};
+
+function ProductCard({ product, onAdd }: ProductCardProps) {
+  return (
+    &lt;article&gt;
+      &lt;h3&gt;{product.name}&lt;/h3&gt;
+      &lt;p&gt;{formatPrice(product.price)}&lt;/p&gt;
+      &lt;button type=&quot;button&quot; onClick={() =&gt; onAdd(product)}&gt;
+        加入购物车
+      &lt;/button&gt;
+    &lt;/article&gt;
+  );
+}
+
+type CartPanelProps = {
+  children: ReactNode;
+};
+
+function CartPanel({ children }: CartPanelProps) {
+  return (
+    &lt;aside aria-label=&quot;购物车&quot;&gt;
+      &lt;h2&gt;已选商品&lt;/h2&gt;
+      {children}
+    &lt;/aside&gt;
+  );
+}
+
+type CartRowProps = {
+  line: CartLine;
+  onIncrease: (productId: string) =&gt; void;
+};
+
+function CartRow({ line, onIncrease }: CartRowProps) {
+  return (
+    &lt;li&gt;
+      &lt;span&gt;{line.name} × {line.quantity}&lt;/span&gt;
+      &lt;button type=&quot;button&quot; onClick={() =&gt; onIncrease(line.productId)}&gt;
+        增加数量
+      &lt;/button&gt;
+    &lt;/li&gt;
+  );
+}
+
+export default function App() {
+  const [cartLines, setCartLines] = useState&lt;CartLine[]&gt;([]);
+
+  function addProduct(product: Product) {
+    setCartLines(currentLines =&gt; {
+      const exists = currentLines.some(
+        line =&gt; line.productId === product.productId,
+      );
+      if (!exists) {
+        return [...currentLines, { ...product, quantity: 1 }];
+      }
+      return currentLines.map(line =&gt;
+        line.productId === product.productId
+          ? { ...line, quantity: line.quantity + 1 }
+          : line,
+      );
+    });
+  }
+
+  function increaseQuantity(productId: string) {
+    setCartLines(currentLines =&gt;
+      currentLines.map(line =&gt;
+        line.productId === productId
+          ? { ...line, quantity: line.quantity + 1 }
+          : line,
+      ),
+    );
+  }
+
+  const totalPrice = cartLines.reduce(
+    (total, line) =&gt; total + line.price * line.quantity,
+    0,
+  );
+
+  return (
+    &lt;main&gt;
+      &lt;h1&gt;组合购物车&lt;/h1&gt;
+      &lt;div className=&quot;product-list&quot;&gt;
+        {products.map(product =&gt; (
+          &lt;ProductCard
+            key={product.productId}
+            product={product}
+            onAdd={addProduct}
+          /&gt;
+        ))}
+      &lt;/div&gt;
+      &lt;CartPanel&gt;
+        {cartLines.length === 0 ? (
+          &lt;p&gt;购物车还是空的&lt;/p&gt;
+        ) : (
+          &lt;ul&gt;
+            {cartLines.map(line =&gt; (
+              &lt;CartRow
+                key={line.productId}
+                line={line}
+                onIncrease={increaseQuantity}
+              /&gt;
+            ))}
+          &lt;/ul&gt;
+        )}
+        &lt;strong&gt;合计：{formatPrice(totalPrice)}&lt;/strong&gt;
+      &lt;/CartPanel&gt;
+    &lt;/main&gt;
+  );
+}</code></pre></div>
+<p>重复点击同一商品时，数量增加而不是新增一行。新增或修改一行时，旧数组和未变化的对象保持不变，新数组包含新的行对象。<code class="inline">totalPrice</code> 直接从 <code class="inline">cartLines</code> 计算，不额外保存，避免总价与明细不一致。</p>
+<p><img src="../diagrams/component-tree.svg" alt="组件树与数据流" loading="lazy"></p>
+<blockquote><strong>深入一点：props drilling 怎么办？</strong> 如果状态只被一个父组件和直接子组件使用，props 与回调已经足够。只有当中间多层组件只是转发同一份数据时，才形成 props drilling。先检查状态位置能否下移，或把相关组件作为 <code class="inline">children</code> 一起组合；确实需要广泛共享时，再学习 Context。不要把 Context 当成默认答案。</blockquote>
+<h2 id="常见误区">常见误区</h2>
+<div class="table-wrap"><table><thead><tr><th>误区</th><th>更好的做法</th></tr></thead><tbody><tr><td>组件越多，设计越好</td><td>按职责和变化边界拆分，避免无意义包装</td></tr><tr><td>children 只能放一个元素</td><td>可以放文本、多个元素或组件树</td></tr><tr><td>子组件可以直接修改 props</td><td>通过回调通知父组件，由所有者更新</td></tr><tr><td>列表 key 用数组下标最省事</td><td>使用稳定业务 ID，重排时保持身份</td></tr><tr><td>key 会作为属性传给子组件</td><td>key 是 React 保留字段，不是普通 props</td></tr><tr><td>一遇到跨层数据就上 Context</td><td>先调整状态归属与组合结构，再考虑共享工具</td></tr></tbody></table></div>
+<h2 id="配套实验-观察组合结构如何影响交互">配套实验：观察组合结构如何影响交互</h2>
+<ol>
+<li>打开<a href="../examples/ContextCartDemo.tsx" target="_blank" rel="noopener">购物车 Demo</a>，点击“React 笔记本”的“加入购物车”。预测商品区保留不变，购物车新增一行，小计变为 42 元。</li>
+<li>同一按钮变成“再加一件（已有 1）”后，再点击两次。预测商品仍占一行，数量变为 3，小计变为 126 元；这验证了数量更新不是重复插入。</li>
+<li>点击“清空”，再各添加一件“React 笔记本”和“并发模式手册”。小计应为 110 元；点击“使用优惠：满 100 减 20”，预测优惠 20 元、合计 90 元。</li>
+<li>对笔记本点击一次“移除一件”，观察该行消失、小计和优惠门槛重新计算；再次添加笔记本，比较前后身份。思考稳定 <code class="inline">product.id</code> 为什么比列表位置可靠。</li>
+</ol>
+<h2 id="小挑战">小挑战</h2>
+<h3 id="挑战-1-移除一行">挑战 1：移除一行</h3>
+<p>给 <code class="inline">CartRow</code> 增加“移除”按钮，点击后从购物车中删掉该商品。验收标准：删除后合计正确，其他行不受影响，且不直接修改旧数组。</p>
+<details class="fold">
+<summary>参考答案</summary>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function removeLine(productId: string) {
+  setCartLines(currentLines =&gt;
+    currentLines.filter(line =&gt; line.productId !== productId),
+  );
+}</code></pre></div>
+<p><code class="inline">filter</code> 返回新数组，未命中的行保持原引用。把这函数作为 <code class="inline">onRemove</code> 传给 <code class="inline">CartRow</code> 即可。</p>
+</details>
+<h3 id="挑战-2-提取商品网格">挑战 2：提取商品网格</h3>
+<p>把商品区提取成 <code class="inline">ProductGrid</code>，通过 props 接收 <code class="inline">products</code> 和 <code class="inline">onAdd</code>。验收标准：<code class="inline">App</code> 不再直接 <code class="inline">map</code> 商品数组，且仍以 <code class="inline">productId</code> 作为 key。</p>
+<details class="fold">
+<summary>参考答案</summary>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">function ProductGrid({
+  products,
+  onAdd,
+}: {
+  products: Product[];
+  onAdd: (product: Product) =&gt; void;
+}) {
+  return (
+    &lt;div className=&quot;product-list&quot;&gt;
+      {products.map(product =&gt; (
+        &lt;ProductCard
+          key={product.productId}
+          product={product}
+          onAdd={onAdd}
+        /&gt;
+      ))}
+    &lt;/div&gt;
+  );
+}</code></pre></div>
+<p>状态仍在 <code class="inline">App</code>，<code class="inline">ProductGrid</code> 只负责布局和转发。</p>
+</details>
+<h3 id="挑战-3-给面板加具名插槽">挑战 3：给面板加具名插槽</h3>
+<p>为 <code class="inline">CartPanel</code> 增加可选 <code class="inline">footer: ReactNode</code>，把合计放进 footer，同时保留 <code class="inline">children</code> 放列表。验收标准：合计不再出现在内容区，且 <code class="inline">footer</code> 不传时也不报错。</p>
+<details class="fold">
+<summary>参考答案</summary>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">type CartPanelProps = {
+  title?: string;
+  children: ReactNode;
+  footer?: ReactNode;
+};
+
+function CartPanel({ title = '购物车', children, footer }: CartPanelProps) {
+  return (
+    &lt;aside aria-label={title}&gt;
+      &lt;h2&gt;{title}&lt;/h2&gt;
+      {children}
+      {footer}
+    &lt;/aside&gt;
+  );
+}</code></pre></div>
+<p>少量稳定插槽用 props 表达很自然；复杂内容仍交给 <code class="inline">children</code>。</p>
+</details>
+<h2 id="自测题">自测题</h2>
+<ol>
+<li><code class="inline">children</code> 解决了什么问题？</li>
+<li>为什么不能用 <code class="inline">products.map((product, index) =&gt; &lt;Card key={index} /&gt;)</code> 作为通用做法？</li>
+<li>删除购物车中的一行，怎样更新才符合不可变原则？</li>
+<li>props drilling 出现时，第一反应一定是 Context 吗？</li>
+</ol>
+<details class="fold">
+<summary>查看答案</summary>
+<ol>
+<li>它让容器提供布局与结构，调用者提供内容，减少为每种内容组合增加专用 props。</li>
+<li>重排、删除或插入后索引会重新对应，节点身份可能变化，导致局部状态错位。</li>
+<li>用 <code class="inline">filter</code> 或复制后 <code class="inline">splice</code> 生成新数组，再把新数组交给 setter；不要修改当前 state 的数组。</li>
+<li>不是。先检查状态归属、组件层次和 children 组合，只有合理的跨层共享仍存在时再使用 Context。</li>
+</ol>
+</details>
+<h2 id="小结">小结</h2>
+<p>组件设计的核心是明确边界：所有者管状态，展示组件管表达，容器通过 <code class="inline">children</code> 等内容通道组织界面。稳定的 <code class="inline">key</code> 维护列表身份，props 和回调维持清晰的数据流。做到这些，组件扩展时就不必不断堆叠配置。</p>
+<p>上一篇 <a href="02-jsx-typescript.html" target="_blank" rel="noopener">JSX、TypeScript 与工程环境</a> 提供了类型和事件基础。下一篇 <a href="04-state-events-forms.html" target="_blank" rel="noopener">状态、事件与受控表单</a> 将把这些原则用于真实输入、校验和状态更新。</p><section class="demo-section">
+    <div class="demo-head"><h2>动手试试 · Context 购物车</h2><a class="demo-open" href="../demos/demo-context-cart.html" target="_blank" rel="noopener">全屏打开 ↗</a></div>
+    <iframe class="demo-frame" src="../demos/demo-context-cart.html" title="Context 购物车" loading="lazy"></iframe>
+    <p class="demo-tip">这是一个可以直接点击、输入的真实交互页面。</p>
+  </section><div class="article-nav">
+    <a class="prev" href="../learning/02-jsx-typescript.html">← JSX、TypeScript 与工程环境</a>
+    <a class="next" href="../learning/04-state-events-forms.html">状态、事件与受控表单 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

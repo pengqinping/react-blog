@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="所有源码结论固定到官方标签 v19.2.0，提交 ae74234eae6ebd62f19190731278e20bc1c37d51。文中路径均相">
+<title>React 源码分析路线：沿一次更新深入运行时 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../source/index.html">源码解析</a> / React 源码分析路线：沿一次更新深入运行时</div>
+  <div class="article-head">
+    <span class="badge dark">v19.2.0</span>
+    <h1>React 源码分析路线：沿一次更新深入运行时</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#版本基线">版本基线</a><a href="#前置知识">前置知识</a><a href="#阅读顺序">阅读顺序</a><a href="#每篇的统一结构">每篇的统一结构</a><a href="#阅读原则">阅读原则</a></aside>
+    <article class="markdown"><h2 id="版本基线">版本基线</h2>
+<p>所有源码结论固定到官方标签 <strong><code class="inline">v19.2.0</code></strong>，提交 <strong><code class="inline">ae74234eae6ebd62f19190731278e20bc1c37d51</code></strong>。文中路径均相对 React 仓库根目录；不要用当前主分支的新实现解释这个版本。</p>
+<h2 id="前置知识">前置知识</h2>
+<ul>
+<li>ES Module、npm <code class="inline">exports</code> 与构建入口。</li>
+<li>树、链表、栈、队列与深度优先遍历。</li>
+<li>JavaScript 闭包、事件循环、Promise 与位运算。</li>
+<li>先能使用组件、state、Effect、Context 和 Suspense。</li>
+</ul>
+<h2 id="阅读顺序">阅读顺序</h2>
+<div class="table-wrap"><table><thead><tr><th>顺序</th><th>主题</th><th>要回答的问题</th></tr></thead><tbody><tr><td>00</td><td><a href="00-source-map.html" target="_blank" rel="noopener">源码地图</a></td><td>React 有哪些包，入口与依赖如何分层？</td></tr><tr><td>01</td><td><a href="01-element-jsx.html" target="_blank" rel="noopener">JSX 与 Element</a></td><td>JSX 怎样变成元素描述？Element 与 Fiber 有何不同？</td></tr><tr><td>02</td><td><a href="02-update-entry.html" target="_blank" rel="noopener">更新入口</a></td><td>一次 <code class="inline">setState</code> 怎样进入 root 和调度器？</td></tr><tr><td>03</td><td><a href="03-fiber-tree.html" target="_blank" rel="noopener">Fiber</a></td><td>工作单元有哪些字段，三指针如何遍历？</td></tr><tr><td>04</td><td><a href="04-work-loop.html" target="_blank" rel="noopener">工作循环</a></td><td><code class="inline">beginWork</code>、<code class="inline">completeWork</code>、bailout 如何协作？</td></tr><tr><td>05</td><td><a href="05-reconciliation.html" target="_blank" rel="noopener">协调与 Key</a></td><td>React 如何复用、新建和删除节点？</td></tr><tr><td>06</td><td><a href="06-hooks-state.html" target="_blank" rel="noopener">Hooks 与状态队列</a></td><td>Hook 链表、Update 队列和重渲染如何形成？</td></tr><tr><td>07</td><td><a href="07-effects-commit.html" target="_blank" rel="noopener">副作用与提交</a></td><td>DOM mutation、layout、passive 为何分阶段？</td></tr><tr><td>08</td><td><a href="08-context-ref.html" target="_blank" rel="noopener">Context 与 Ref</a></td><td>Provider 如何传播，ref 何时挂载？</td></tr><tr><td>09</td><td><a href="09-lanes-scheduler.html" target="_blank" rel="noopener">Lane 与 Scheduler</a></td><td>优先级、抢占、时间切片如何实现？</td></tr><tr><td>10</td><td><a href="10-suspense-transition.html" target="_blank" rel="noopener">Suspense 与 Transition</a></td><td>Promise 暂停、fallback、重试与旧界面保留如何发生？</td></tr><tr><td>11</td><td><a href="11-ssr-rsc.html" target="_blank" rel="noopener">SSR 与 RSC</a></td><td>Fizz、Flight、hydrate 与 RSC payload 的边界是什么？</td></tr><tr><td>12</td><td><a href="12-devtools-debugging.html" target="_blank" rel="noopener">DevTools 与调试</a></td><td>怎样在真实项目里观察并调试内部流程？</td></tr><tr><td>13</td><td><a href="13-build-renderer-boundaries.html" target="_blank" rel="noopener">构建与 Renderer</a></td><td>DOM、Native、ART、Noop 如何共享 Reconciler？</td></tr></tbody></table></div>
+<h2 id="每篇的统一结构">每篇的统一结构</h2>
+<ul>
+<li><strong>你会学到</strong>：3～5 条可验证的目标，先建立预期。</li>
+<li><strong>先看现象</strong>：用一个可观察的调试或运行结果提出问题，再带着问题进入源码。</li>
+<li><strong>静态架构图与源码路径表</strong>：先看分层，再沿下钻路径定位函数，不逐行通读大文件。</li>
+<li><strong>精选短代码</strong>：每段只回答一个具体问题，并说明读这段时该忽略什么。</li>
+<li><strong>调用链与阶段说明</strong>：Mermaid 或文本流程图，区分 render、commit 与宿主能力。</li>
+<li><strong>配套 <a href="../examples/README.md" target="_blank" rel="noopener">Demo</a> 与断点验证</strong>：先写下预测，再用教学模型和真实 dev server 核对。</li>
+<li><strong>常见误解、小挑战、自测题与小结</strong>：挑战带验收标准，答案折叠，先自己想再展开。</li>
+<li><strong>源码延伸阅读</strong>：固定 <code class="inline">v19.2.0</code> 标签的 GitHub 链接。</li>
+</ul>
+<h2 id="阅读原则">阅读原则</h2>
+<ol>
+<li><strong>先定位，再下钻</strong>：先确认入口和调用链，不从一个巨大的文件逐行硬读。</li>
+<li><strong>区分模型与实现</strong>：教学模型用于验证数据结构；真实 React 实验用于验证可观察行为。</li>
+<li><strong>区分阶段</strong>：render 可重试，commit 同步应用；SSR/Fizz 与 RSC/Flight 不是普通 commit 分支。</li>
+<li><strong>区分构建渠道</strong>：开发包、生产包、profiling 包和自定义 renderer 的产物不能混为一谈。</li>
+<li><strong>用固定标签核对</strong>：涉及版本差异时，以 <code class="inline">v19.2.0</code> 源码为准。</li>
+</ol><div class="article-nav">
+    <a class="prev" href="../source/00-source-map.html">← React 源码地图：先定位，再下钻</a>
+    <a class="next" href="../source/01-element-jsx.html">从 JSX 到 Element：元素只是描述 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

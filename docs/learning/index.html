@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="17 篇文章按「成品先行 → 最小起步 → 问题驱动 → 验证闭环」组织，每篇都配可操作的实验与折叠答案。">
+<title>使用与工程 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="content">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / 使用与工程</div>
+  <h1>React 使用与工程实践 · 18 篇</h1>
+  <p class="lead">17 篇文章按「成品先行 → 最小起步 → 问题驱动 → 验证闭环」组织，每篇都配可操作的实验与折叠答案。</p>
+  <div class="cards"><a class="card" href="../learning/README.html">
+    <div class="card-top"><span class="num">01</span></div>
+    <h3>React 学习路线：从入门到高级</h3>
+    <p>1. 你会学到：先给出可验证的目标。</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../learning/01-mental-model.html">
+    <div class="card-top"><span class="badge green">基础</span><span class="num">02</span></div>
+    <h3>先建立心智模型：React 到底在做什么</h3>
+    <p>为什么 React 用“描述结果”代替“指挥 DOM”</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../learning/02-jsx-typescript.html">
+    <div class="card-top"><span class="badge green">基础</span><span class="num">03</span></div>
+    <h3>JSX、TypeScript 与工程环境</h3>
+    <p>JSX 编译后到底是什么，浏览器为什么看不到 type 和 &lt;App /&gt;</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../learning/03-components-composition.html">
+    <div class="card-top"><span class="badge green">基础</span><span class="num">04</span></div>
+    <h3>组件设计：组合优于配置与继承</h3>
+    <p>如何按“数据归属”和“变化边界”划分组件</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../learning/04-state-events-forms.html">
+    <div class="card-top"><span class="badge green">基础</span><span class="num">05</span></div>
+    <h3>状态、事件与受控表单</h3>
+    <p>受控输入为什么必须同时有 value 和 onChange</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../learning/05-hooks-deeply.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">06</span></div>
+    <h3>Hooks 深入：依赖、闭包、引用与副作用</h3>
+    <p>为什么 Effect 是“同步过程”，而不是挂载/更新/卸载的生命周期别名</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../learning/06-state-architecture.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">07</span></div>
+    <h3>状态架构：放在哪，如何流转</h3>
+    <p>如何给状态分层：局部、共享、URL、服务端、派生</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../learning/07-data-fetching.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">08</span></div>
+    <h3>数据请求：竞态、缓存与状态边界</h3>
+    <p>请求竞态怎么发生，为什么 abort 之外还需要 ignore</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../learning/08-routing-project.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">09</span></div>
+    <h3>路由与项目组织：把功能接起来</h3>
+    <p>嵌套路由如何用 Outlet 复用布局，而不是复制页面代码</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../learning/09-performance.html">
+    <div class="card-top"><span class="badge purple">高级</span><span class="num">10</span></div>
+    <h3>性能优化：先测量，再减少工作</h3>
+    <p>怎样建立可复现的性能基线，并读懂 Profiler 与 Chrome Performance</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../learning/10-concurrent-react.html">
+    <div class="card-top"><span class="badge purple">高级</span><span class="num">11</span></div>
+    <h3>并发 React：Transition、Deferred 与 Activity</h3>
+    <p>紧急更新与非紧急更新怎么划分，startTransition 标记的是什么</p>
+    <span class="card-link">阅读 + 交互 Demo →</span>
+  </a>
+<a class="card" href="../learning/11-testing-quality.html">
+    <div class="card-top"><span class="badge purple">高级</span><span class="num">12</span></div>
+    <h3>测试、可访问性与发布质量</h3>
+    <p>为什么测试应断言用户能完成的事，而不是内部 state 或 render 次数</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../learning/12-capstone.html">
+    <div class="card-top"><span class="badge purple">高级</span><span class="num">13</span></div>
+    <h3>毕业项目：做一个可维护的 React 应用</h3>
+    <p>怎样用分阶段验收冻结 MVP 范围，而不是先做拖拽再补基础</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../learning/13-react19-actions.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">14</span></div>
+    <h3>React 19.2 Actions：从提交到反馈的完整链路</h3>
+    <p>&lt;form action&gt; 与 startTransition 的关系，以及表单何时自动重置</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../learning/14-advanced-patterns.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">15</span></div>
+    <h3>高级组合模式：边界、身份与外部系统</h3>
+    <p>Error Boundary 与 Suspense 各兜什么底，边界该放多大</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../learning/15-custom-hooks.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">16</span></div>
+    <h3>自定义 Hook：把变化隔离成可验证的契约</h3>
+    <p>什么逻辑值得抽成 Hook，什么逻辑应该是普通函数或组件</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../learning/16-security-maintenance.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">17</span></div>
+    <h3>安全与维护：让 React 应用经得住升级和真实流量</h3>
+    <p>React 默认转义覆盖了什么，危险 URL 与原始 HTML 为什么仍需治理</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="../learning/17-ecosystem-boundaries.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">18</span></div>
+    <h3>生态边界：React 之外，哪些问题该由谁解决</h3>
+    <p>CSS、状态、请求、路由、测试各层的选型依据</p>
+    <span class="card-link">阅读 →</span>
+  </a></div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

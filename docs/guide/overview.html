@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="一套纯 Markdown 学习资料，覆盖 React 使用、组件设计、工程实践、并发原理和源码实现。不包含博客系统；examples 是独立的最">
+<title>React 从入门到源码：完整知识合集 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../guide/index.html">路线地图</a> / React 从入门到源码：完整知识合集</div>
+  <div class="article-head">
+    
+    <h1>React 从入门到源码：完整知识合集</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#内容规模">内容规模</a><a href="#先修要求与学习顺序">先修要求与学习顺序</a><a href="#目录结构">目录结构</a><a href="#推荐使用方法">推荐使用方法</a><a href="#demo-如何运行">Demo 如何运行</a><a href="#构建静态站">构建静态站</a><a href="#覆盖边界">覆盖边界</a><a href="#官方参考">官方参考</a></aside>
+    <article class="markdown"><p>一套纯 Markdown 学习资料，覆盖 React 使用、组件设计、工程实践、并发原理和源码实现。<strong>不包含博客系统</strong>；<code class="inline">examples</code> 是独立的最小 React 实验工程，可直接放进你自己的知识库、博客仓库或文档站。</p>
+<p><img src="../diagrams/knowledge-map.svg" alt="React 完整知识地图" loading="lazy"></p>
+<h2 id="内容规模">内容规模</h2>
+<ul>
+<li><strong>17 篇学习文章</strong>：从 JSX、状态与 Hooks，到 Actions、性能、安全、生态边界和毕业项目。</li>
+<li><strong>14 篇源码文章</strong>：从 Element 与更新入口，到 Fiber、调度、SSR/RSC、DevTools 和构建边界。</li>
+<li><strong>14 个 TSX Demo</strong>：可直接复制进普通 React 项目；真实 React 实验与简化教学模型明确区分。</li>
+<li><strong>15 张本地 SVG 示意图</strong>：无外链图床，支持离线阅读。</li>
+</ul>
+<h2 id="先修要求与学习顺序">先修要求与学习顺序</h2>
+<div class="table-wrap"><table><thead><tr><th>阶段</th><th>前置知识</th><th>建议顺序</th><th>完成标准</th></tr></thead><tbody><tr><td>入门</td><td>HTML、CSS、JavaScript 函数与数组</td><td><a href="../learning/README.html" target="_blank" rel="noopener">学习路线</a> 01—04</td><td>能独立实现组件、受控表单与不可变状态更新</td></tr><tr><td>进阶</td><td>会用 <code class="inline">useState</code>、能读懂 props 与事件</td><td>05—08</td><td>能设计 Hooks、状态归属、请求状态和路由结构</td></tr><tr><td>高级</td><td>理解 Promise、闭包、浏览器事件循环</td><td>09—12</td><td>能测量性能、处理并发、编写行为测试并完成项目</td></tr><tr><td>API 补全</td><td>已能完成常规业务页面</td><td>13—15</td><td>掌握 Actions、高级模式与自定义 Hook</td></tr><tr><td>工程化</td><td>了解 npm、HTTP 基础与构建工具</td><td>16—17</td><td>能处理安全、升级、代码分割与生态选型</td></tr><tr><td>源码</td><td>ES Module、树/链表、栈、位运算基础</td><td><a href="../source/README.html" target="_blank" rel="noopener">源码路线</a> 00—13</td><td>能沿一次更新解释 render/commit、Lane、Scheduler 和宿主边界</td></tr></tbody></table></div>
+<p>源码部分统一固定到 <strong>React <code class="inline">v19.2.0</code>，commit <code class="inline">ae74234e</code></strong>。这是一条可复现的学习基线，不把后续版本或 Canary 行为混入结论。</p>
+<h2 id="目录结构">目录结构</h2>
+<div class="code-block"><pre><code>.
+├── 00-knowledge-map.md           # 全知识点清单与 API 速查
+├── 01-react-learning/            # 17 篇使用与工程文章
+├── 02-react-source/              # 14 篇源码分析文章
+├── examples/                     # 14 个独立 TSX Demo
+├── diagrams/                     # 本地 SVG 架构图与流程图
+└── README.md</code></pre></div>
+<h2 id="推荐使用方法">推荐使用方法</h2>
+<ol>
+<li>按顺序阅读主题文章，先看“问题与心智模型”，不要从 API 背诵开始。</li>
+<li>打开文章链接的 <a href="../examples/README.md" target="_blank" rel="noopener">Demo</a>，先预测结果，再操作并修改一个参数。</li>
+<li>完成文末练习与自测题，再用 <a href="knowledge-map.html" target="_blank" rel="noopener">知识点清单</a> 查漏补缺。</li>
+<li>学习使用层后进入源码层，沿着“一次更新如何进入 React”建立完整调用链。</li>
+<li>最后用毕业项目把路由、状态、请求、性能、测试与可访问性串起来。</li>
+</ol>
+<h2 id="demo-如何运行">Demo 如何运行</h2>
+<p><code class="inline">examples</code> 已包含 React 19.2、TypeScript 和 Vite 配置，并提供 14 个实验的统一切换入口：</p>
+<div class="code-block"><div class="code-lang">bash</div><pre><code class="language-bash">cd examples
+npm install
+npm run dev</code></pre></div>
+<p>默认访问 <code class="inline">http://localhost:5173</code>。每个 Demo 也可单独复制到其他 React 项目，详细说明见 <a href="../examples/README.md" target="_blank" rel="noopener">examples/README.md</a>。</p>
+<h2 id="构建静态站">构建静态站</h2>
+<p>站点配置在 <code class="inline">blog.config.mjs</code>，构建产物在 <code class="inline">docs/</code>，可直接用 GitHub Pages 从 <code class="inline">main</code> 分支的 <code class="inline">/docs</code> 发布。文章与 Demo 的重新生成流程：</p>
+<div class="code-block"><div class="code-lang">bash</div><pre><code class="language-bash"># 1. 把 examples 下的 14 个 TSX Demo 打包成独立 HTML（React 19.2 与样式全部本地化）
+cd examples &amp;&amp; npx vite build --config vite.demo.config.ts &amp;&amp; cd ..
+
+# 2. 从原始 Markdown 同步到 content/：补 frontmatter、重写站内链接、绑定对应 Demo
+python3 blog/prepare-content.py
+
+# 3. 构建站点并校验相对链接
+node blog/build.mjs
+node blog/check-links.mjs docs</code></pre></div>
+<p>本地预览：<code class="inline">python3 -m http.server 8080 --directory docs</code>。新增文章写进 <code class="inline">01-react-learning/</code> 或 <code class="inline">02-react-source/</code> 后跑第 2、3 步；新增 Demo 先在 <code class="inline">examples/gen-demo-pages.py</code> 的 <code class="inline">DEMOS</code> 列表登记，再跑第 1 步。</p>
+<h2 id="覆盖边界">覆盖边界</h2>
+<ul>
+<li>覆盖现代 React 的核心使用方式、内部渲染管线、浏览器 SSR/RSC 概念和常见工程问题。</li>
+<li>RSC、Server Components、部分预渲染等能力依赖框架与构建协议；普通 <code class="inline">createRoot</code> 项目不会自动获得这些能力。</li>
+<li>React Compiler 是可选工具；View Transitions 等未在 19.2 稳定基线中开放的 API 不作为默认生产方案。</li>
+<li>源码 Demo 是帮助理解数据结构和流程的模型，不会冒充 React 私有实现。</li>
+</ul>
+<h2 id="官方参考">官方参考</h2>
+<ul>
+<li><a href="https://react.dev/learn" target="_blank" rel="noopener">React 学习文档</a></li>
+<li><a href="https://react.dev/reference/react" target="_blank" rel="noopener">React API 参考</a></li>
+<li><a href="https://react.dev/blog/2025/10/01/react-19-2" target="_blank" rel="noopener">React 19.2 发布说明</a></li>
+<li><a href="https://github.com/facebook/react/tree/v19.2.0" target="_blank" rel="noopener">React v19.2.0 源码</a></li>
+</ul><div class="article-nav">
+    <a class="prev" href="../guide/knowledge-map.html">← React 完整知识点清单</a>
+    <span></span>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

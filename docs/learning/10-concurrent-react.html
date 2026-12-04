@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="紧急更新与非紧急更新怎么划分，startTransition 标记的是什么">
+<title>并发 React：Transition、Deferred 与 Activity · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../learning/index.html">使用与工程</a> / 并发 React：Transition、Deferred 与 Activity</div>
+  <div class="article-head">
+    <span class="badge purple">高级</span>
+    <h1>并发 React：Transition、Deferred 与 Activity</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#先看看你要做出来的东西">先看看你要做出来的东西</a><a href="#第-1-步-区分紧急与非紧急更新">第 1 步：区分紧急与非紧急更新</a><a href="#第-2-步-用-transition-表达-可以等待">第 2 步：用 Transition 表达“可以等待”</a><a href="#第-3-步-从一次点击看懂并发时间线">第 3 步：从一次点击看懂并发时间线</a><a href="#第-4-步-activity-隐藏界面-不丢弃状态">第 4 步：Activity 隐藏界面，不丢弃状态</a><a href="#第-5-步-并发不改变请求的所有权">第 5 步：并发不改变请求的所有权</a><a href="#常见误区">常见误区</a><a href="#配套实验-搜索与-activity-对照">配套实验：搜索与 Activity 对照</a><a href="#小挑战">小挑战</a><a href="#挑战-1-改成-starttransition-版本">挑战 1：改成 startTransition 版本</a><a href="#挑战-2-证明旧响应不覆盖新结果">挑战 2：证明旧响应不覆盖新结果</a><a href="#挑战-3-写下三条选择规则">挑战 3：写下三条选择规则</a><a href="#自测题">自测题</a><a href="#官方参考">官方参考</a><a href="#小结">小结</a></aside>
+    <article class="markdown"><p>你会学到：</p>
+<ul>
+<li>紧急更新与非紧急更新怎么划分，<code class="inline">startTransition</code> 标记的是什么</li>
+<li><code class="inline">useDeferredValue</code> 为什么不是 debounce，也不是请求缓存</li>
+<li>并发时间线里 render 可以被放弃，commit 为什么必须一致</li>
+<li><code class="inline">Activity</code> 如何保留本地状态与 DOM，又清理副作用</li>
+</ul>
+<h2 id="先看看你要做出来的东西">先看看你要做出来的东西</h2>
+<p>一个文档搜索页加一个带草稿的标签页：</p>
+<div class="table-wrap"><table><thead><tr><th>操作</th><th>界面表现</th></tr></thead><tbody><tr><td>快速输入 <code class="inline">r</code> → <code class="inline">re</code> → <code class="inline">react</code></td><td>输入框始终跟手</td></tr><tr><td>新结果尚未准备好</td><td>旧结果保留，并标记 <code class="inline">aria-busy</code></td></tr><tr><td>切到“概览”再切回“联系草稿”</td><td>草稿文字和 DOM 仍在，Effect 断开又重连</td></tr><tr><td>关闭标签页所在的路由</td><td>组件真正卸载，状态释放</td></tr></tbody></table></div>
+<p>“并发”不意味着组件同时运行，也不意味着更新自动变成多线程任务。React 19.2.0 的并发能力主要指：<strong>渲染阶段的工作可以暂停、放弃并重新开始，紧急更新可以优先于非紧急更新；提交阶段把已准备好的结果协调地写入 DOM</strong>。</p>
+<p>前一篇解决“怎样少工作”，本篇解决“哪些工作可以等”。并发特性不会让昂贵排序瞬间完成，也不会把同步长任务变成异步；它管理的是 React 调度的更新。若一次排序函数连续占用主线程几十毫秒，React 无法在函数执行到一半时接管它。</p>
+<h2 id="第-1-步-区分紧急与非紧急更新">第 1 步：区分紧急与非紧急更新</h2>
+<p>输入框内容、光标位置、按钮反馈通常属于紧急更新；根据筛选条件重建大型列表、切换复杂标签页通常可以稍后完成。<code class="inline">useDeferredValue</code> 适合拥有一个值、但无法直接控制来源 setter 的情况，例如结果依赖 props。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { memo, useDeferredValue, useState } from 'react';
+
+const DOCUMENTS = [
+  { id: 'r', title: 'React 渲染模型', tags: ['React', '基础'] },
+  { id: 'h', title: 'Hooks 与状态', tags: ['React', 'Hooks'] },
+  { id: 'a', title: '可访问性实践', tags: ['A11y', '质量'] },
+  { id: 't', title: '并发 Transition', tags: ['React', '性能'] },
+];
+
+const Results = memo(function Results({ query }: { query: string }) {
+  const keyword = query.trim().toLocaleLowerCase();
+  const matches = keyword === ''
+    ? DOCUMENTS
+    : DOCUMENTS.filter(item =&gt; item.title.toLocaleLowerCase().includes(keyword));
+
+  return (
+    &lt;section aria-label=&quot;搜索结果&quot;&gt;
+      &lt;p&gt;{keyword ? `“${query}”的结果` : '全部文档'}：{matches.length} 条&lt;/p&gt;
+      &lt;ul&gt;
+        {matches.map(item =&gt; &lt;li key={item.id}&gt;{item.title}&lt;/li&gt;)}
+      &lt;/ul&gt;
+    &lt;/section&gt;
+  );
+});
+
+export function ConcurrentSearch() {
+  const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
+  const isStale = query !== deferredQuery;
+
+  return (
+    &lt;&gt;
+      &lt;label&gt;
+        搜索文档
+        &lt;input value={query} onChange={event =&gt; setQuery(event.target.value)} /&gt;
+      &lt;/label&gt;
+      &lt;div aria-busy={isStale} style={{ opacity: isStale ? 0.65 : 1 }}&gt;
+        &lt;Results query={deferredQuery} /&gt;
+      &lt;/div&gt;
+    &lt;/&gt;
+  );
+}</code></pre></div>
+<p>输入框使用 <code class="inline">query</code>，结果区使用 <code class="inline">deferredQuery</code>。新输入到来时，React 先用旧 deferred 值完成紧急渲染；因为 <code class="inline">Results</code> 被 <code class="inline">memo</code> 包裹且 props 没变，它可以跳过。随后 React 在后台尝试新结果，下一次输入能够中断这次尝试。旧内容可能短暂保留，因此用 <code class="inline">aria-busy</code> 和视觉差异表达“它还不是最新结果”。</p>
+<p><code class="inline">useDeferredValue</code> 不是 debounce：没有固定毫秒数，而是根据设备与 React 空闲情况尽快追赶。它也不自动减少网络请求；请求防抖、取消和缓存必须独立设计。传渲染中临时创建的对象会不断制造新引用，反而引发额外后台更新。</p>
+<h2 id="第-2-步-用-transition-表达-可以等待">第 2 步：用 Transition 表达“可以等待”</h2>
+<p>如果可以直接控制状态，<code class="inline">startTransition</code> 或 <code class="inline">useTransition</code> 更直观。下面把筛选选择标记为非紧急更新，昂贵的分组与列表映射留给渲染阶段，使它们能够被后续输入打断。<code class="inline">isPending</code> 只负责提示，不应让整个页面失去操作能力。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { useState, useTransition } from 'react';
+
+type Filter = '全部' | '未完成';
+type Task = { id: string; title: string; done: boolean };
+
+const initialTasks: Task[] = Array.from({ length: 800 }, (_, index) =&gt; ({
+  id: `task-${index}`,
+  title: `任务 ${index + 1}`,
+  done: index % 3 === 0,
+}));
+
+export function TaskBoard() {
+  const [tasks] = useState(initialTasks);
+  const [filter, setFilter] = useState&lt;Filter&gt;('全部');
+  const [isPending, startTransition] = useTransition();
+
+  function selectFilter(next: Filter) {
+    startTransition(() =&gt; setFilter(next));
+  }
+
+  return (
+    &lt;&gt;
+      &lt;div role=&quot;group&quot; aria-label=&quot;筛选任务&quot;&gt;
+        {(['全部', '未完成'] as const).map(value =&gt; (
+          &lt;button key={value} aria-pressed={filter === value} onClick={() =&gt; selectFilter(value)}&gt;
+            {value}
+          &lt;/button&gt;
+        ))}
+      &lt;/div&gt;
+      &lt;View tasks={tasks} filter={filter} isPending={isPending} /&gt;
+    &lt;/&gt;
+  );
+}
+
+function View({ tasks, filter, isPending }: {
+  tasks: Task[];
+  filter: Filter;
+  isPending: boolean;
+}) {
+  const visible = tasks.filter(task =&gt; filter === '全部' || !task.done);
+  return (
+    &lt;&gt;
+      &lt;p role=&quot;status&quot;&gt;{isPending ? '正在更新列表…' : `共 ${visible.length} 项`}&lt;/p&gt;
+      &lt;ul&gt;{visible.map(task =&gt; &lt;li key={task.id}&gt;{task.title}&lt;/li&gt;)}&lt;/ul&gt;
+    &lt;/&gt;
+  );
+}</code></pre></div>
+<p><code class="inline">startTransition</code> 只标记该 action 同步安排的状态更新；action 本身立即执行，不是定时器。Transition 保持当前 UI 可交互，并在后台提交新视图；它不会冻结所有后续状态。输入框的受控值更新不应放进 Transition，否则字符可能滞后。若 action 中 <code class="inline">await</code> 后才设置状态，需要再次用 <code class="inline">startTransition</code> 包裹 await 之后的更新；不要误以为 async 函数曾进入 Transition，后续所有异步回调就自动获得同样优先级。</p>
+<p>Transition 与 <code class="inline">useDeferredValue</code> 有重叠，但选择依据不同：<strong>能控制 setter，用 Transition；只有外部值，用 deferred value</strong>。两者都不替代 Suspense。对于通过 <code class="inline">use</code> 读取 Promise 的数据源，deferred 更新 suspend 时可以继续显示旧内容，而不是立刻用 fallback 替换它；普通 Effect 中的请求不会自动获得这种呈现行为。</p>
+<h2 id="第-3-步-从一次点击看懂并发时间线">第 3 步：从一次点击看懂并发时间线</h2>
+<p>可以把一次并发更新理解为“准备两套界面，但只提交一套”。假设用户点击“未完成”，React 开始用旧列表渲染新筛选结果；渲染到一半，用户又在搜索框输入字母，紧急输入先完成。React 会放弃尚未提交的筛选工作，处理输入，再根据最新状态重新准备筛选结果。用户不会看到半列新卡片配半列旧卡片，因为未提交的渲染结果不会直接写进 DOM。</p>
+<p>这也解释了为什么 render 必须保持纯净。被放弃的 render 不会产生对应的 commit，却可能已经执行过组件函数。若在 render 中发请求、修改全局变量或写 localStorage，那些副作用无法靠“放弃 Fiber”撤回。请求、日志和持久化应放在事件、Effect 或明确的数据层，并能够处理重复与取消。</p>
+<p>Transition 保留旧界面并不是把旧 DOM 复制了一份永久快照，而是新结果准备好前继续呈现已提交内容。已有 Suspense 边界决定哪一块能独立等待，局部 pending 提示决定用户如何理解这段过渡。边界太大，一次等待会遮住无关区域；边界太碎，又会频繁闪烁。应根据功能独立性设置边界，而不是按组件数量机械切分。</p>
+<p>验证并发行为时，只看最终列表会漏掉问题。录制整个操作，观察输入事件之后是否立刻出现紧急提交、Transition 是否被后续输入重启、Components 轨道是否有重复工作。再故意让昂贵组件运行更久，确认旧界面仍能响应。实验结束后应移除人为负载，并把关键路径固化成测试。</p>
+<h2 id="第-4-步-activity-隐藏界面-不丢弃状态">第 4 步：Activity 隐藏界面，不丢弃状态</h2>
+<p>React 19.2 正式提供 <code class="inline">&lt;Activity&gt;</code>，支持 <code class="inline">visible</code> 与 <code class="inline">hidden</code> 两种模式。条件渲染会在隐藏时卸载组件，本地 state、DOM 内部状态随之消失。Activity 则通过 <code class="inline">display: none</code> 隐藏 DOM，保存组件状态和 DOM，同时销毁子树的 Effects；重新可见时恢复状态并重建 Effects。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { Activity, useEffect, useState } from 'react';
+
+type Tab = 'overview' | 'contact';
+
+function DraftPanel() {
+  const [draft, setDraft] = useState('');
+
+  useEffect(() =&gt; {
+    console.log('草稿面板的 Effect 已连接');
+    return () =&gt; console.log('草稿面板的 Effect 已断开');
+  }, []);
+
+  return (
+    &lt;section aria-label=&quot;联系草稿&quot;&gt;
+      &lt;label&gt;留言&lt;textarea value={draft} onChange={e =&gt; setDraft(e.target.value)} /&gt;&lt;/label&gt;
+      &lt;p&gt;已输入 {draft.length} 个字符&lt;/p&gt;
+    &lt;/section&gt;
+  );
+}
+
+export function WorkspaceTabs() {
+  const [active, setActive] = useState&lt;Tab&gt;('overview');
+
+  return (
+    &lt;&gt;
+      &lt;div role=&quot;tablist&quot; aria-label=&quot;工作区页面&quot;&gt;
+        &lt;button role=&quot;tab&quot; aria-selected={active === 'overview'} onClick={() =&gt; setActive('overview')}&gt;概览&lt;/button&gt;
+        &lt;button role=&quot;tab&quot; aria-selected={active === 'contact'} onClick={() =&gt; setActive('contact')}&gt;联系草稿&lt;/button&gt;
+      &lt;/div&gt;
+      &lt;Activity mode={active === 'overview' ? 'visible' : 'hidden'}&gt;
+        &lt;section aria-label=&quot;概览&quot;&gt;&lt;h2&gt;项目概览&lt;/h2&gt;&lt;/section&gt;
+      &lt;/Activity&gt;
+      &lt;Activity mode={active === 'contact' ? 'visible' : 'hidden'}&gt;
+        &lt;DraftPanel /&gt;
+      &lt;/Activity&gt;
+    &lt;/&gt;
+  );
+}</code></pre></div>
+<p>在草稿框输入后切到概览，再切回来：文字仍在，DOM 节点也被保留；切换期间 Effect 的 setup/cleanup 日志会成对出现。示例用 <code class="inline">tablist</code> 只是说明可见状态，完整的可访问标签页还应补键盘方向键、<code class="inline">aria-controls</code> 与 <code class="inline">id</code> 关联，不能只靠鼠标测试。</p>
+<blockquote><strong>注意</strong> 从 Effect 角度看，hidden 应被当作 unmounted：订阅、计时器、媒体播放、第三方实例都应清理。DOM 本身没有销毁，浏览器原生行为可能继续，例如视频会继续播放。Activity 也不提供持久化，刷新后本地状态不会恢复。预渲染时，只有通过 Suspense 数据源读取的数据（例如用 <code class="inline">use</code> 读 Promise）才会随预渲染启动；Activity 不会发现 Effect 里发出的请求。</blockquote>
+<p>隐藏一棵巨大组件树会保存 Fiber、state 和 DOM，占用内存；如果用户几乎不会回来，条件卸载更合适。Activity 隐藏的子树并非完全停止：props 变化时仍可能以低优先级重新渲染，因此 hidden 不等于零成本。</p>
+<h2 id="第-5-步-并发不改变请求的所有权">第 5 步：并发不改变请求的所有权</h2>
+<p>输入更新可以被打断，但已经发出的 Promise 不会因 React 放弃某次渲染而自动取消。数据层必须支持 <code class="inline">AbortSignal</code> 或等价机制，并忽略过期响应。建议把“当前请求序号”放在请求 Hook 中，每次查询递增；清理时中止请求并递增序号，响应落地时只有序号仍等于当前值才写入 state。不要依赖“最后一次 Promise 通常最后完成”的偶然顺序。这与 Effect 清理、路由切换、快速 tab 切换都有关。</p>
+<h2 id="常见误区">常见误区</h2>
+<div class="table-wrap"><table><thead><tr><th>误区</th><th>更准确的理解</th></tr></thead><tbody><tr><td>Transition 能让同步长循环可中断</td><td>React 只能中断组件渲染之间的工作，不能拆开正在执行的原生函数</td></tr><tr><td>deferred value 会固定延迟 300ms</td><td>没有固定延迟；它按调度尽快追赶</td></tr><tr><td>Activity hidden 后请求和视频一定停止</td><td>Effects 会清理，请求要响应取消；原生 DOM 行为不保证自动停止</td></tr><tr><td>把所有 tab 永久 hidden 最省内存</td><td>它保留 DOM 和状态，只有频繁返回的页面才值得</td></tr><tr><td>并发就是竞态保护</td><td>过期响应仍要由数据层识别和丢弃</td></tr></tbody></table></div>
+<h2 id="配套实验-搜索与-activity-对照">配套实验：搜索与 Activity 对照</h2>
+<p>打开 <a href="../examples/ConcurrentSearchDemo.tsx" target="_blank" rel="noopener">并发搜索 Demo</a>，输入 <code class="inline">r</code>，等待结果后快速改成 <code class="inline">re</code>，再改成 <code class="inline">react</code>。观察输入框是否持续跟手、旧结果是否保留、<code class="inline">isStale</code> 提示何时结束。再用 Chrome Performance 录制，比较普通更新与 deferred 更新的 Scheduler Blocking/Transition 轨道。把示例中的同步过滤暂时替换成较大的内存数据，验证打断行为；完成后恢复小数据，避免把实验负载写进正式页面。</p>
+<p>另做 Activity 对照实验：同一个草稿组件分别用条件渲染和 Activity，切换三次，记录文本是否保留、Effect 日志、DOM 节点身份。最后删除 Effect 清理，在 StrictMode 下观察资源重复连接，再补回清理。</p>
+<h2 id="小挑战">小挑战</h2>
+<h3 id="挑战-1-改成-starttransition-版本">挑战 1：改成 startTransition 版本</h3>
+<p>把搜索示例改成 <code class="inline">startTransition</code> 版本，比较它与 deferred value 的代码入口和状态归属。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>能直接控制 <code class="inline">setQuery</code> 时用 <code class="inline">startTransition(() =&gt; setQuery(next))</code> 标记结果更新；但要保证输入框的紧急显示不被标记，否则打字会滞后。deferred value 更适合结果值来自 props 的场景。</p>
+</details>
+<h3 id="挑战-2-证明旧响应不覆盖新结果">挑战 2：证明旧响应不覆盖新结果</h3>
+<p>给搜索数据层加入请求序号与 <code class="inline">AbortController</code>，模拟先发后到的旧响应。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>每次查询递增序号，Effect 清理时 abort 并记录当前序号失效；Promise resolve 后只有序号仍有效才 setState。即使 mock 不响应 signal，序号检查仍能挡住旧结果。</p>
+</details>
+<h3 id="挑战-3-写下三条选择规则">挑战 3：写下三条选择规则</h3>
+<p>分别给出“条件卸载、Activity、deferred value”的选择规则和项目实例。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>几乎不会返回、或含敏感数据的页面用条件卸载；高频切换且草稿昂贵的编辑页用 Activity；输入必须跟手而结果可以稍后时用 deferred value。三条规则可以叠加，但各自解决不同问题。</p>
+</details>
+<h2 id="自测题">自测题</h2>
+<ol>
+<li>React 可以在一个组件函数执行期间随时打断它吗？</li>
+<li>为什么 deferred 搜索常把昂贵结果组件包在 <code class="inline">memo</code> 中？</li>
+<li>Transition action 的 <code class="inline">await</code> 之后 <code class="inline">setState</code> 会始终保持 Transition 吗？</li>
+<li>Activity hidden 时，本地 state、Effects 和 DOM 分别怎样？</li>
+<li>为什么 Activity 预渲染不会自动触发 Effect 中的请求？</li>
+</ol>
+<details class="fold">
+<summary>查看答案</summary>
+<ol>
+<li>不可以；React 在可中断的渲染工作中让出，但不能拆分已经占用主线程的单次 JavaScript 调用。</li>
+<li>紧急更新时 deferred 值仍是旧值，<code class="inline">memo</code> 让结果树跳过，后台更新再处理新值。</li>
+<li>不会；await 之后的 <code class="inline">setState</code> 目前需要再次放进 <code class="inline">startTransition</code>。</li>
+<li>state 与 DOM 保留，Effects 被清理，重新可见时 Effects 重建。</li>
+<li>hidden 不挂载 Effects，Activity 只识别会触发 Suspense 的数据读取，不分析 Effect 中的请求。</li>
+</ol>
+</details>
+<h2 id="官方参考">官方参考</h2>
+<ul>
+<li><a href="https://react.dev/reference/react/startTransition" target="_blank" rel="noopener">startTransition</a></li>
+<li><a href="https://react.dev/reference/react/useDeferredValue" target="_blank" rel="noopener">useDeferredValue</a></li>
+<li><a href="https://react.dev/reference/react/Activity" target="_blank" rel="noopener">Activity</a></li>
+<li><a href="https://react.dev/reference/react/useTransition" target="_blank" rel="noopener">useTransition</a></li>
+<li><a href="https://react.dev/blog/2025/10/01/react-19-2" target="_blank" rel="noopener">React 19.2 发布说明</a></li>
+</ul>
+<h2 id="小结">小结</h2>
+<p>并发管理的是 React 调度的更新，不是让同步算法变快。紧急输入先提交，非紧急结果可被打断重做；未提交的 render 副作用无法撤回，所以 render 必须纯净。Activity 保留状态与 DOM 但清理 Effects，请求竞态仍需数据层负责。</p>
+<p>上一篇 <a href="09-performance.html" target="_blank" rel="noopener">性能优化</a> 讲怎样少工作。下一篇 <a href="11-testing-quality.html" target="_blank" rel="noopener">测试与质量</a> 把这些行为变成可重复验证的测试。</p><section class="demo-section">
+    <div class="demo-head"><h2>动手试试 · 并发搜索与 Activity</h2><a class="demo-open" href="../demos/demo-concurrent-search.html" target="_blank" rel="noopener">全屏打开 ↗</a></div>
+    <iframe class="demo-frame" src="../demos/demo-concurrent-search.html" title="并发搜索与 Activity" loading="lazy"></iframe>
+    <p class="demo-tip">这是一个可以直接点击、输入的真实交互页面。</p>
+  </section><div class="article-nav">
+    <a class="prev" href="../learning/09-performance.html">← 性能优化：先测量，再减少工作</a>
+    <a class="next" href="../learning/11-testing-quality.html">测试、可访问性与发布质量 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

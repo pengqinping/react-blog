@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="嵌套路由如何用 Outlet 复用布局，而不是复制页面代码">
+<title>路由与项目组织：把功能接起来 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../learning/index.html">使用与工程</a> / 路由与项目组织：把功能接起来</div>
+  <div class="article-head">
+    <span class="badge blue">进阶</span>
+    <h1>路由与项目组织：把功能接起来</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#先看看你要做出来的东西">先看看你要做出来的东西</a><a href="#第-1-步-建立最小路由骨架">第 1 步：建立最小路由骨架</a><a href="#第-2-步-按访问边界懒加载">第 2 步：按访问边界懒加载</a><a href="#第-3-步-用-loader-连接路由与数据">第 3 步：用 loader 连接路由与数据</a><a href="#第-4-步-错误与-404-是不同出口">第 4 步：错误与 404 是不同出口</a><a href="#第-5-步-按功能组织目录">第 5 步：按功能组织目录</a><a href="#常见误区">常见误区</a><a href="#配套验证-依次访问四个出口">配套验证：依次访问四个出口</a><a href="#小挑战">小挑战</a><a href="#挑战-1-增加课时路由">挑战 1：增加课时路由</a><a href="#挑战-2-用-loader-模拟三种响应">挑战 2：用 loader 模拟三种响应</a><a href="#挑战-3-拆分购物车功能目录">挑战 3：拆分购物车功能目录</a><a href="#自测题">自测题</a><a href="#小结">小结</a></aside>
+    <article class="markdown"><p>你会学到：</p>
+<ul>
+<li>嵌套路由如何用 <code class="inline">Outlet</code> 复用布局，而不是复制页面代码</li>
+<li>路由级懒加载如何按访问边界拆分代码</li>
+<li><code class="inline">errorElement</code> 与 <code class="inline">*</code> 有什么区别，错误恢复范围怎么定</li>
+<li>为什么业务组件应留在 feature 目录，哪些代码才能上移到共享层</li>
+</ul>
+<h2 id="先看看你要做出来的东西">先看看你要做出来的东西</h2>
+<p>一个小课程站，有四个可访问出口：</p>
+<div class="table-wrap"><table><thead><tr><th>URL</th><th>看到的内容</th></tr></thead><tbody><tr><td><code class="inline">/</code></td><td>首页，共享主导航，不加载课程页代码</td></tr><tr><td><code class="inline">/courses</code></td><td>课程列表，主导航 + 课程区导航</td></tr><tr><td><code class="inline">/courses/hooks</code></td><td>课程详情，两层导航都在，可直接刷新</td></tr><tr><td><code class="inline">/does-not-exist</code></td><td>404 页面，仍在主导航布局内</td></tr></tbody></table></div>
+<p>路由不仅是 URL 到组件的映射，还决定布局复用、代码分包、数据加载和错误恢复范围。本篇使用 React 19.2.0、TypeScript 与 React Router 的数据路由 API。</p>
+<p><img src="../diagrams/react-architecture.svg" alt="路由、功能与共享层示意图" loading="lazy"></p>
+<h2 id="第-1-步-建立最小路由骨架">第 1 步：建立最小路由骨架</h2>
+<p><code class="inline">createBrowserRouter</code> 创建数据路由，<code class="inline">RouterProvider</code> 把它接入 React。父路由渲染 <code class="inline">&lt;Outlet /&gt;</code>，匹配的子路由从出口显示。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">// src/App.tsx
+import {
+  createBrowserRouter,
+  isRouteErrorResponse,
+  Link,
+  NavLink,
+  Outlet,
+  RouterProvider,
+  useNavigation,
+  useRouteError,
+} from 'react-router-dom';
+
+function RootLayout() {
+  const navigation = useNavigation();
+  return (
+    &lt;div&gt;
+      &lt;nav&gt;
+        &lt;NavLink to=&quot;/&quot;&gt;首页&lt;/NavLink&gt;
+        &lt;NavLink to=&quot;/courses&quot;&gt;课程&lt;/NavLink&gt;
+      &lt;/nav&gt;
+      {navigation.state === 'loading' &amp;&amp; &lt;p role=&quot;status&quot;&gt;正在打开页面…&lt;/p&gt;}
+      &lt;main&gt;&lt;Outlet /&gt;&lt;/main&gt;
+    &lt;/div&gt;
+  );
+}
+
+function CoursesLayout() {
+  return (
+    &lt;section&gt;
+      &lt;h2&gt;课程中心&lt;/h2&gt;
+      &lt;nav&gt;&lt;NavLink to=&quot;/courses&quot;&gt;全部课程&lt;/NavLink&gt;&lt;/nav&gt;
+      &lt;Outlet /&gt;
+    &lt;/section&gt;
+  );
+}
+
+function HomePage() {
+  return &lt;h1&gt;欢迎学习 React&lt;/h1&gt;;
+}
+
+function NotFoundPage() {
+  return (
+    &lt;section&gt;
+      &lt;h1&gt;404：页面不存在&lt;/h1&gt;
+      &lt;p&gt;地址可能已变化，或者课程尚未发布。&lt;/p&gt;
+      &lt;Link to=&quot;/&quot;&gt;返回首页&lt;/Link&gt;
+    &lt;/section&gt;
+  );
+}
+
+function RouteErrorPage() {
+  const error = useRouteError();
+  const message = isRouteErrorResponse(error)
+    ? error.statusText || `请求失败：${error.status}`
+    : error instanceof Error ? error.message : '发生了未知错误';
+
+  return (
+    &lt;section role=&quot;alert&quot;&gt;
+      &lt;h1&gt;页面暂时无法显示&lt;/h1&gt;
+      &lt;p&gt;{message}&lt;/p&gt;
+      &lt;Link to=&quot;/&quot;&gt;返回首页&lt;/Link&gt;
+    &lt;/section&gt;
+  );
+}
+
+const router = createBrowserRouter([
+  {
+    path: '/',
+    Component: RootLayout,
+    errorElement: &lt;RouteErrorPage /&gt;,
+    children: [
+      { index: true, Component: HomePage },
+      {
+        path: 'courses',
+        Component: CoursesLayout,
+        children: [
+          { index: true, Component: CoursesPage },
+          { path: ':courseId', Component: CourseDetailPage },
+        ],
+      },
+      { path: '*', Component: NotFoundPage },
+    ],
+  },
+]);
+
+export function App() {
+  return &lt;RouterProvider router={router} /&gt;;
+}</code></pre></div>
+<p>入口文件只负责挂载，不重复创建路由：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">// src/main.tsx
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { App } from './App';
+
+createRoot(document.getElementById('root')!).render(
+  &lt;StrictMode&gt;&lt;App /&gt;&lt;/StrictMode&gt;,
+);</code></pre></div>
+<p>子路径写成相对形式；绝对子路由若以 <code class="inline">/</code> 开头，通常必须从父路径完整拼接。<code class="inline">index</code> 路由对应 <code class="inline">/courses</code>，<code class="inline">:courseId</code> 对应 <code class="inline">/courses/hooks</code>。未知路径由同一布局中的 <code class="inline">*</code> 捕获，所以 404 仍可看到主导航。</p>
+<h2 id="第-2-步-按访问边界懒加载">第 2 步：按访问边界懒加载</h2>
+<p>上一版把两个页面静态导入了。改成路由级 <code class="inline">lazy</code>，Vite 会据此生成独立 chunk：首页无需下载课程详情代码，进入课程区时才加载对应模块。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">{
+  index: true,
+  lazy: async () =&gt; {
+    const { default: CoursesPage } = await import('./pages/CoursesPage');
+    return { Component: CoursesPage };
+  },
+},
+{
+  path: ':courseId',
+  lazy: async () =&gt; {
+    const { default: CourseDetailPage } = await import('./features/courses/CourseDetailPage');
+    return { Component: CourseDetailPage };
+  },
+},</code></pre></div>
+<p>下面两个文件补全导入的页面：</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">// src/pages/CoursesPage.tsx
+import { Link } from 'react-router-dom';
+
+const courses = [
+  { id: 'hooks', title: 'Hooks 进阶', summary: 'Effect、ref 与性能边界' },
+  { id: 'router', title: 'React Router', summary: '嵌套布局与项目结构' },
+];
+
+export default function CoursesPage() {
+  return (
+    &lt;section&gt;
+      &lt;h1&gt;课程列表&lt;/h1&gt;
+      {courses.map(course =&gt; (
+        &lt;article key={course.id}&gt;
+          &lt;h2&gt;&lt;Link to={`/courses/${course.id}`}&gt;{course.title}&lt;/Link&gt;&lt;/h2&gt;
+          &lt;p&gt;{course.summary}&lt;/p&gt;
+        &lt;/article&gt;
+      ))}
+    &lt;/section&gt;
+  );
+}</code></pre></div>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">// src/features/courses/CourseDetailPage.tsx
+import { Link, useParams } from 'react-router-dom';
+
+const courses = [
+  { id: 'hooks', title: 'Hooks 进阶', description: '掌握响应式同步与依赖边界。' },
+  { id: 'router', title: 'React Router', description: '用嵌套布局组织多页面应用。' },
+];
+
+export default function CourseDetailPage() {
+  const { courseId } = useParams();
+  const course = courses.find(item =&gt; item.id === courseId);
+
+  if (!course) {
+    return (
+      &lt;section&gt;
+        &lt;h1&gt;课程不存在&lt;/h1&gt;
+        &lt;Link to=&quot;/courses&quot;&gt;返回课程列表&lt;/Link&gt;
+      &lt;/section&gt;
+    );
+  }
+
+  return (
+    &lt;article&gt;
+      &lt;h1&gt;{course.title}&lt;/h1&gt;
+      &lt;p&gt;{course.description}&lt;/p&gt;
+      &lt;Link to=&quot;/courses&quot;&gt;返回课程列表&lt;/Link&gt;
+    &lt;/article&gt;
+  );
+}</code></pre></div>
+<p>这个示例为了独立运行使用模块内课程数据。真实项目可把数据访问放进同功能的 <code class="inline">api.ts</code>，由路由 loader 或数据层调用。懒加载解决的是代码分配，不会自动提供缓存、预加载或请求去重。</p>
+<h2 id="第-3-步-用-loader-连接路由与数据">第 3 步：用 loader 连接路由与数据</h2>
+<p>路由数据可以在导航开始后获取，不必等页面组件挂载再用 Effect 发请求。路由对象的 <code class="inline">loader</code> 接收 <code class="inline">{ params, request }</code>，结果由 <code class="inline">useLoaderData</code> 读取；写操作使用 <code class="inline">action</code> 与表单机制。把数据需求声明在路由边界，有利于并行加载、错误归属和预取。</p>
+<p>例如课程详情可把列表查询移到 <code class="inline">loader</code>，组件只消费已解析的数据。若 loader 抛出 <code class="inline">Response</code>，<code class="inline">errorElement</code> 可用 <code class="inline">isRouteErrorResponse</code> 判断状态码；若返回 <code class="inline">new Response('Not Found', { status: 404 })</code>，就能表达资源不存在。不要把“找不到课程”只写成成功页面，否则 URL、监控和数据语义都会含混。</p>
+<blockquote><strong>注意</strong> 纯客户端应用用 Browser 路由时，服务器需要把未知前端路径回退到 <code class="inline">index.html</code>，否则刷新 <code class="inline">/courses/hooks</code> 会出现服务器 404。部署在子目录时，还要配置 basename 和静态资源基础路径。</blockquote>
+<h2 id="第-4-步-错误与-404-是不同出口">第 4 步：错误与 404 是不同出口</h2>
+<p><code class="inline">errorElement</code> 捕获匹配路由及其子路由在渲染、loader 等数据路由流程中的错误；<code class="inline">*</code> 处理 URL 没有匹配项。错误边界应放在能恢复的范围：课程区失败可以保留主导航，某个详情失败也可以只替换详情出口。</p>
+<p>错误页应提供可理解的消息、返回路径和必要重试，不要直接展示堆栈。开发环境可将详情写入控制台或监控服务。404 页面也应帮助用户继续浏览，而不是只显示一行“Not Found”。SPA 的客户端 404 不一定产生 HTTP 404 状态；需要正确状态码和搜索引擎语义时，应使用服务端渲染或预渲染方案。</p>
+<p>页面能打开只是起点，还要处理返回、滚动、标题、权限和部署：</p>
+<ul>
+<li>列表进入详情后，用户期望浏览器返回时恢复滚动位置。数据路由可用 <code class="inline">ScrollRestoration</code>，但筛选与分页仍应进入 URL，否则看到的内容可能已经不同。</li>
+<li><code class="inline">Link</code> 用于导航到另一个 URL，<code class="inline">button</code> 用于提交、展开或执行命令。不要把业务操作伪装成链接，也不要在链接里嵌套按钮。</li>
+<li>权限校验放在 loader 或服务端。未登录访问受保护页面时重定向到登录页并携带安全返回地址；只允许跳转站内路径，避免开放重定向。接口仍必须自行验证身份。</li>
+<li>进入详情后更新文档标题，必要时把焦点移到新页面主标题；不要每次输入查询词都抢走焦点。</li>
+</ul>
+<h2 id="第-5-步-按功能组织目录">第 5 步：按功能组织目录</h2>
+<p>与其把所有组件放进 <code class="inline">components/</code>、所有函数放进 <code class="inline">utils/</code>，不如让功能内聚：</p>
+<div class="code-block"><pre><code>src/
+  app/                 # 应用装配、路由、全局 Provider
+  components/          # 真正跨功能复用的基础组件
+  features/
+    courses/
+      api.ts           # 课程请求与类型
+      CourseDetailPage.tsx
+      CourseCard.tsx
+      courses.test.ts
+    cart/
+      CartProvider.tsx
+      CartPage.tsx
+  pages/               # 少量跨功能页面装配
+  styles/              # 全局样式与设计令牌</code></pre></div>
+<p><code class="inline">app</code> 可以依赖 feature，feature 不应反向导入 <code class="inline">app</code> 的私有装配；同级 feature 通过明确公开接口协作，避免循环引用。组件只有被多个功能稳定复用时才上移到 <code class="inline">components/</code>，否则留在功能内。<code class="inline">utils</code> 只放无业务含义的通用工具，不要把“课程折扣计算”伪装成通用函数。</p>
+<p>目录还应体现数据方向：路由装配依赖页面，页面依赖功能组件，功能组件依赖自己的数据接口；底层工具不应导入上层页面。重构现有项目时，先选一个边界清晰的功能把页面、请求、类型和测试集中起来，再让路由只保留导入与组合，移动后立即运行类型检查和测试。</p>
+<h2 id="常见误区">常见误区</h2>
+<div class="table-wrap"><table><thead><tr><th>误区</th><th>更准确的理解</th></tr></thead><tbody><tr><td>在渲染中根据 <code class="inline">window.location.pathname</code> 手写条件路由</td><td>用路由库声明路径、布局与出口</td></tr><tr><td>把整个应用放进一个 lazy chunk</td><td>按访问边界拆分，首屏只下载需要的代码</td></tr><tr><td>让嵌套子路由路径与父路径重复</td><td>子路径用相对形式，避免完整路径重复</td></tr><tr><td>业务组件全堆到全局 components</td><td>留在 feature 内更能表达归属、降低耦合</td></tr><tr><td>用错误页掩盖 loader 的数据错误</td><td>错误归属到能恢复的路由范围，保留上下文</td></tr></tbody></table></div>
+<h2 id="配套验证-依次访问四个出口">配套验证：依次访问四个出口</h2>
+<p>按上文创建文件后启动项目：</p>
+<ol>
+<li>访问 <code class="inline">/</code>，确认首页不加载课程页 chunk。</li>
+<li>进入 <code class="inline">/courses</code>，观察列表懒加载与课程区布局。</li>
+<li>打开 <code class="inline">/courses/hooks</code>，确认两层导航同时存在且 URL 可刷新。</li>
+<li>访问 <code class="inline">/does-not-exist</code>，确认 404 位于主导航内。</li>
+<li>临时让课程数据加载失败，检查错误页是否保留导航且没有白屏。</li>
+<li>在 Network 面板比较首屏与课程详情请求的 JS 文件。</li>
+</ol>
+<h2 id="小挑战">小挑战</h2>
+<h3 id="挑战-1-增加课时路由">挑战 1：增加课时路由</h3>
+<p>增加 <code class="inline">/courses/:courseId/lessons/:lessonId</code>，让课程与课时共享同一布局。验收标准：两个动态参数都能读取，直接刷新页面正常。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>在 <code class="inline">courses</code> 路由下再嵌套一层 <code class="inline">lessons/:lessonId</code>，页面用 <code class="inline">useParams()</code> 同时读取 <code class="inline">courseId</code> 与 <code class="inline">lessonId</code>。布局留在 <code class="inline">CoursesLayout</code>，不要复制导航。</p>
+</details>
+<h3 id="挑战-2-用-loader-模拟三种响应">挑战 2：用 loader 模拟三种响应</h3>
+<p>为课程详情增加 loader，分别模拟 200、404、500。验收标准：404 显示“课程不存在”并提供返回路径，500 进入 <code class="inline">errorElement</code> 且不白屏。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>loader 中用 <code class="inline">throw new Response('Not Found', { status: 404 })</code> 表达资源不存在；其他异常直接抛出。<code class="inline">errorElement</code> 用 <code class="inline">isRouteErrorResponse</code> 区分状态码与未知错误。</p>
+</details>
+<h3 id="挑战-3-拆分购物车功能目录">挑战 3：拆分购物车功能目录</h3>
+<p>把购物车按 <code class="inline">api</code>、页面、组件、测试拆分，列出允许依赖和禁止依赖的模块。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p><code class="inline">features/cart/</code> 内部可依赖自己的 <code class="inline">api.ts</code> 和组件，可依赖 <code class="inline">components/</code> 的基础组件；不可依赖 <code class="inline">features/courses/</code> 的私有文件，也不可反向导入 <code class="inline">app/</code> 的路由装配。跨功能协作通过明确导出的接口。</p>
+</details>
+<h2 id="自测题">自测题</h2>
+<ol>
+<li>为什么嵌套路由需要 <code class="inline">Outlet</code>？</li>
+<li>路由懒加载优化了什么？</li>
+<li><code class="inline">*</code> 路由与 <code class="inline">errorElement</code> 有什么区别？</li>
+<li>为什么业务组件不宜全部放进全局 <code class="inline">components</code>？</li>
+<li>客户端 404 页能保证服务器返回 HTTP 404 吗？</li>
+</ol>
+<details class="fold">
+<summary>查看答案</summary>
+<ol>
+<li><code class="inline">Outlet</code> 是父布局渲染匹配子路由的出口，使布局复用而不复制页面代码。</li>
+<li>按访问边界拆分 JavaScript，减少首屏不需要下载和解析的代码；它不自动优化接口性能。</li>
+<li>前者处理没有 URL 匹配，后者处理匹配流程中的异常；两者可以同时存在。</li>
+<li>全局目录会鼓励无关功能互相依赖；留在 feature 内更能表达归属并降低耦合。</li>
+<li>不能。SPA 回退通常返回 HTML；正确状态码需要服务端渲染、预渲染或服务器路由配合。</li>
+</ol>
+</details>
+<h2 id="小结">小结</h2>
+<p>路由负责把 URL、布局、代码分包、数据加载和错误恢复放进同一张地图。嵌套布局用 <code class="inline">Outlet</code> 复用，懒加载按访问边界拆分，<code class="inline">*</code> 与 <code class="inline">errorElement</code> 分工，功能目录保持内聚。目录结构是沟通工具，不是越深越好；小项目不必为每个文件建立五层文件夹。</p>
+<p>上一篇 <a href="07-data-fetching.html" target="_blank" rel="noopener">数据请求</a> 处理了服务端状态。下一篇 <a href="09-performance.html" target="_blank" rel="noopener">性能优化</a> 讨论如何用测量证据驱动优化，而不是凭感觉加 <code class="inline">memo</code>。</p><div class="article-nav">
+    <a class="prev" href="../learning/07-data-fetching.html">← 数据请求：竞态、缓存与状态边界</a>
+    <a class="next" href="../learning/09-performance.html">性能优化：先测量，再减少工作 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

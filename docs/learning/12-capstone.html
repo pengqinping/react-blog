@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="怎样用分阶段验收冻结 MVP 范围，而不是先做拖拽再补基础">
+<title>毕业项目：做一个可维护的 React 应用 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../learning/index.html">使用与工程</a> / 毕业项目：做一个可维护的 React 应用</div>
+  <div class="article-head">
+    <span class="badge purple">高级</span>
+    <h1>毕业项目：做一个可维护的 React 应用</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#先看看你要做出来的东西">先看看你要做出来的东西</a><a href="#第-1-步-数据模型-先定义事实-再定义界面">第 1 步：数据模型——先定义事实，再定义界面</a><a href="#第-2-步-目录与依赖方向">第 2 步：目录与依赖方向</a><a href="#第-3-步-每份状态只有一个家">第 3 步：每份状态只有一个家</a><a href="#第-4-步-请求层-可取消的内存实现">第 4 步：请求层——可取消的内存实现</a><a href="#第-5-步-路由-页面是边界-不是组件堆">第 5 步：路由——页面是边界，不是组件堆</a><a href="#第-6-步-性能预算先于优化">第 6 步：性能预算先于优化</a><a href="#第-7-步-两周计划与验收清单">第 7 步：两周计划与验收清单</a><a href="#常见误区">常见误区</a><a href="#小挑战">小挑战</a><a href="#挑战-1-画出创建任务的状态流">挑战 1：画出创建任务的状态流</a><a href="#挑战-2-纯函数测试-reducer">挑战 2：纯函数测试 reducer</a><a href="#挑战-3-旧更新晚到">挑战 3：旧更新晚到</a><a href="#自测题">自测题</a><a href="#官方参考">官方参考</a><a href="#小结">小结</a></aside>
+    <article class="markdown"><p>你会学到：</p>
+<ul>
+<li>怎样用分阶段验收冻结 MVP 范围，而不是先做拖拽再补基础</li>
+<li>如何定义“事实只有一份”的数据模型与状态边界</li>
+<li>怎样把 repository、reducer、路由和测试放进清晰的依赖方向</li>
+<li>用什么证据证明项目完成：用户故事、异常路径、键盘操作和生产冒烟</li>
+</ul>
+<h2 id="先看看你要做出来的东西">先看看你要做出来的东西</h2>
+<p>一个本地“任务看板”：创建任务、编辑标题与描述、在“待办/进行中/完成”间移动、按关键词筛选、刷新后恢复数据。默认使用内存数据源加 localStorage 适配，不调用任何虚构接口；之后再替换成你真实拥有的服务。</p>
+<div class="table-wrap"><table><thead><tr><th>阶段</th><th>验收产出</th></tr></thead><tbody><tr><td>静态骨架</td><td>路由、三列布局、任务卡片、空状态；窄屏无横向溢出</td></tr><tr><td>本地数据闭环</td><td>新增、编辑、删除、移动；刷新恢复；空标题被拒绝</td></tr><tr><td>请求与异常</td><td>加载骨架、失败重试、旧响应不覆盖新结果、离开路由忽略过期写入</td></tr><tr><td>体验与质量</td><td>搜索、键盘移动、Transition、行为测试、lint/test/build 全绿</td></tr></tbody></table></div>
+<p>目标不是功能最多，而是核心闭环稳定。先冻结第一版范围，再开始写组件。第五阶段才是可选加分：任务详情路由、拖拽、截止日期、批量操作。不要把拖拽放在 MVP 前面——指针、键盘和触摸三套交互会显著放大状态设计难度。</p>
+<h2 id="第-1-步-数据模型-先定义事实-再定义界面">第 1 步：数据模型——先定义事实，再定义界面</h2>
+<p>任务状态是事实，列只是状态的投影。不要把“卡片位于哪一列”同时存成两份数据，否则移动后极易不一致。排序用显式 <code class="inline">position</code>，时间使用 ISO 字符串，ID 在创建时生成，不让数组下标承担身份。</p>
+<div class="code-block"><div class="code-lang">ts</div><pre><code class="language-typescript">export type Status = 'todo' | 'doing' | 'done';
+export type Priority = 'low' | 'medium' | 'high';
+
+export type Task = {
+  id: string;
+  title: string;
+  description: string;
+  status: Status;
+  priority: Priority;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BoardSnapshot = {
+  tasks: Task[];
+  revision: number;
+};
+
+export type NewTask = Pick&lt;Task, 'title' | 'description' | 'priority' | 'status'&gt;;
+export type TaskPatch = Partial&lt;Pick&lt;Task, 'title' | 'description' | 'status' | 'priority' | 'position'&gt;&gt;;
+
+export const STATUS_LABELS: Record&lt;Status, string&gt; = {
+  todo: '待办', doing: '进行中', done: '完成',
+};
+
+export function validateTitle(title: string): string | null {
+  const clean = title.trim();
+  if (!clean) return '任务名称不能为空';
+  if (clean.length &gt; 80) return '任务名称不能超过 80 个字符';
+  return null;
+}</code></pre></div>
+<p><code class="inline">revision</code> 用于识别陈旧写入。本地单用户应用不必实现复杂分布式冲突，但应建立“读取快照—提交变更—携带 revision—服务端拒绝过期版本”的意识。若未来接入多人协作，再把任务级版本、操作 ID 与冲突合并策略加入模型。</p>
+<h2 id="第-2-步-目录与依赖方向">第 2 步：目录与依赖方向</h2>
+<div class="code-block"><pre><code>src/
+  app/                 # 应用入口、Provider、路由
+  features/board/
+    components/        # Column、TaskCard、TaskEditor
+    pages/BoardPage.tsx
+    board.slice.ts     # reducer 与纯状态转移
+    board.selectors.ts # 派生筛选、分组、统计
+    board.types.ts     # Task、Snapshot 与业务类型
+    useBoard.ts        # 协调 repository 与本地状态
+  features/tasks/
+    components/TaskDetail.tsx
+    pages/TaskPage.tsx
+  features/settings/
+    pages/SettingsPage.tsx
+  services/
+    board.repository.ts
+    memory-board.repository.ts
+    storage.ts
+  components/          # Button、Dialog、Toast 等通用 UI
+  lib/                 # 校验、ID、错误分类
+tests/
+  unit/
+  integration/</code></pre></div>
+<p>依赖方向建议是：页面调用 feature Hook，Hook 调用 repository；repository 不认识 React，reducer 不认识 DOM 与网络。通用组件不反向导入业务页面。这样测试 reducer 不需要 render，测试 repository 不需要浏览器，替换真实 API 时页面也无需重写。</p>
+<h2 id="第-3-步-每份状态只有一个家">第 3 步：每份状态只有一个家</h2>
+<div class="table-wrap"><table><thead><tr><th>状态</th><th>归属</th><th>理由</th></tr></thead><tbody><tr><td>任务列表、revision</td><td>服务端/持久化数据层</td><td>可被多个页面读取，需要缓存与失效</td></tr><tr><td>当前筛选、搜索输入</td><td>BoardPage 或 URL query</td><td>属于当前视图，不应污染任务实体</td></tr><tr><td>弹窗是否打开</td><td>打开弹窗的局部组件</td><td>生命周期短，关闭后无需保留</td></tr><tr><td>表单草稿</td><td>TaskEditor</td><td>避免每次按键重算全看板</td></tr><tr><td>保存中、错误、撤销提示</td><td><code class="inline">useBoard</code> 或请求层</td><td>一次操作的状态，集中处理竞态</td></tr><tr><td>全局主题、用户身份</td><td>少量 Context 或框架方案</td><td>真正跨树共享，需拆分避免无关更新</td></tr></tbody></table></div>
+<p>派生数据不要重复存 state：每列任务、未完成数量、筛选结果都从 <code class="inline">tasks</code> 计算。选择器可以按需 memo，但先保持正确与简单。编辑草稿也不要每次 <code class="inline">onChange</code> 都写完整列表；点击保存时生成不可变 patch，再通过 action 提交。</p>
+<p>reducer action 可以包括 <code class="inline">loaded</code>、<code class="inline">createRequested</code>、<code class="inline">createSucceeded</code>、<code class="inline">createFailed</code>、<code class="inline">moved</code>、<code class="inline">deleted</code>、<code class="inline">rolledBack</code>。是否使用乐观更新由业务风险决定：本地拖动可乐观移动并显示 pending；删除重要数据应二次确认。无论哪种策略，失败时都要恢复快照并说明原因，不能只弹一个无法行动的 toast。</p>
+<h2 id="第-4-步-请求层-可取消的内存实现">第 4 步：请求层——可取消的内存实现</h2>
+<p>repository 只返回业务 Promise，组件不直接操作 localStorage。下面实现完整的内存版本，支持 abort、延迟、revision 冲突与不可变快照。</p>
+<div class="code-block"><div class="code-lang">ts</div><pre><code class="language-typescript">import type { BoardSnapshot, NewTask, Status, Task, TaskPatch } from '../features/board/types';
+
+type Listener = () =&gt; void;
+const clone = &lt;T,&gt;(value: T): T =&gt; structuredClone(value);
+
+function wait(ms: number, signal?: AbortSignal) {
+  return new Promise&lt;void&gt;((resolve, reject) =&gt; {
+    if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    const timer = setTimeout(done, ms);
+    function done() {
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', () =&gt; {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    }, { once: true });
+  });
+}
+
+export interface BoardRepository {
+  load(signal?: AbortSignal): Promise&lt;BoardSnapshot&gt;;
+  create(input: NewTask, expectedRevision: number, signal?: AbortSignal): Promise&lt;BoardSnapshot&gt;;
+  update(id: string, patch: TaskPatch, expectedRevision: number, signal?: AbortSignal): Promise&lt;BoardSnapshot&gt;;
+  remove(id: string, expectedRevision: number, signal?: AbortSignal): Promise&lt;BoardSnapshot&gt;;
+  subscribe(listener: Listener): () =&gt; void;
+}
+
+export function createMemoryBoardRepository(seed: Task[] = []): BoardRepository {
+  let snapshot: BoardSnapshot = { tasks: clone(seed), revision: 0 };
+  const listeners = new Set&lt;Listener&gt;();
+  const emit = () =&gt; listeners.forEach(listener =&gt; listener());
+  const commit = (next: Task[]) =&gt; {
+    snapshot = { tasks: next, revision: snapshot.revision + 1 };
+    emit();
+    return clone(snapshot);
+  };
+  const assertRevision = (expected: number) =&gt; {
+    if (expected !== snapshot.revision) throw new Error('REVISION_CONFLICT');
+  };
+
+  return {
+    async load(signal) {
+      await wait(180, signal);
+      return clone(snapshot);
+    },
+    async create(input, expectedRevision, signal) {
+      await wait(140, signal);
+      assertRevision(expectedRevision);
+      const now = new Date().toISOString();
+      const task: Task = {
+        ...input,
+        title: input.title.trim(),
+        id: crypto.randomUUID(),
+        position: snapshot.tasks.filter(item =&gt; item.status === input.status).length,
+        createdAt: now,
+        updatedAt: now,
+      };
+      return commit([...snapshot.tasks, task]);
+    },
+    async update(id, patch, expectedRevision, signal) {
+      await wait(140, signal);
+      assertRevision(expectedRevision);
+      return commit(snapshot.tasks.map(task =&gt; task.id === id
+        ? { ...task, ...patch, updatedAt: new Date().toISOString() }
+        : task));
+    },
+    async remove(id, expectedRevision, signal) {
+      await wait(140, signal);
+      assertRevision(expectedRevision);
+      return commit(snapshot.tasks.filter(task =&gt; task.id !== id));
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () =&gt; listeners.delete(listener);
+    },
+  };
+}
+
+export function movePatch(status: Status): TaskPatch {
+  return { status };
+}</code></pre></div>
+<p>应用层仍要防止过期响应：筛选搜索可能触发多次读取，创建后旧 <code class="inline">load</code> 才返回，都会制造回退。给每次操作递增 request ID，或携带发起时 revision；只有仍有效的请求可提交 state。取消能减少浪费，但不能替代过期检查，因为 Promise 的 resolve 与 abort 可能竞争。</p>
+<p>持久化适配器在成功快照后写入 localStorage，并校验读取结果。写盘失败应提示用户“本次修改尚未保存”，不能假装成功。内存 mock 与 localStorage 适配可以组合：repository 负责事实与 revision，storage 负责序列化；测试通过依赖注入替换它们。</p>
+<h2 id="第-5-步-路由-页面是边界-不是组件堆">第 5 步：路由——页面是边界，不是组件堆</h2>
+<p>看板页、设置页与任务详情各自懒加载。搜索和筛选可以放 URL query，便于刷新与分享；详情使用 <code class="inline">/tasks/:taskId</code>，未知 ID 展示空状态而不是崩溃。Suspense 边界靠近真正异步的页面区域，ErrorBoundary 靠近路由或功能边界，并至少提供“重试”和“返回看板”。</p>
+<div class="code-block"><div class="code-lang">tsx</div><pre><code class="language-typescript">import { lazy, Suspense } from 'react';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { AppLayout, RouteError, NotFound } from './app';
+
+const BoardPage = lazy(() =&gt; import('./features/board/pages/BoardPage'));
+const TaskPage = lazy(() =&gt; import('./features/tasks/pages/TaskPage'));
+const SettingsPage = lazy(() =&gt; import('./features/settings/pages/SettingsPage'));
+
+const router = createBrowserRouter([
+  {
+    path: '/',
+    element: &lt;AppLayout /&gt;,
+    errorElement: &lt;RouteError /&gt;,
+    children: [
+      { index: true, element: &lt;BoardPage /&gt; },
+      { path: 'tasks/:taskId', element: &lt;TaskPage /&gt; },
+      { path: 'settings', element: &lt;SettingsPage /&gt; },
+      { path: '*', element: &lt;NotFound /&gt; },
+    ],
+  },
+]);
+
+export function App() {
+  return (
+    &lt;Suspense fallback={&lt;p role=&quot;status&quot;&gt;正在加载页面…&lt;/p&gt;}&gt;
+      &lt;RouterProvider router={router} /&gt;
+    &lt;/Suspense&gt;
+  );
+}</code></pre></div>
+<p>真实部署时，静态服务器需把前端路由回退到 <code class="inline">index.html</code>；构建产物中的资源路径也要按部署位置验证。不要为了一个页面引入复杂路由，但随着详情、设置等边界出现，路由能让数据加载和错误恢复更清楚。</p>
+<h2 id="第-6-步-性能预算先于优化">第 6 步：性能预算先于优化</h2>
+<p>首版允许一次渲染几百个卡片，不提前虚拟化。若确实需要上千项，先服务端分页或窗口化，再考虑 <code class="inline">memo</code>。搜索输入使用即时值，结果使用 <code class="inline">useDeferredValue</code>；昂贵筛选与视图切换使用 <code class="inline">startTransition</code>，保留旧列表并显示 pending。本地数据通常不需要请求防抖，但计算量很大时仍要降低派生成本。</p>
+<p>建立三个预算：输入到下一次绘制保持流畅，不使用开发模式绝对耗时作为上线门槛；一次看板更新不产生重复 Effect 请求；普通 300 任务场景 DOM 数量与内存可解释。用 Profiler 记录提交，用 Chrome Performance Tracks 看 Blocking/Transition 与 Components 火焰图。优化后复测同一脚本，不根据“感觉快了”验收。</p>
+<p>Activity 可用于频繁切换的详情编辑页：保留草稿和 DOM，同时断开订阅。但隐藏的大看板会占内存，不适合所有路由；详情数据若包含敏感信息或已失效实体，也应显式刷新而不是永久保存旧快照。</p>
+<h2 id="第-7-步-两周计划与验收清单">第 7 步：两周计划与验收清单</h2>
+<p>第一周完成骨架与数据闭环，第二周完成质量与交付。每天结束前运行测试并提交可运行状态；不要把最后一天留给集成。</p>
+<div class="table-wrap"><table><thead><tr><th>天</th><th>工作</th><th>验收产出</th></tr></thead><tbody><tr><td>1</td><td>冻结需求、画页面与状态流</td><td>用户故事、线框、模型</td></tr><tr><td>2</td><td>路由、布局、空状态</td><td>三个页面可访问</td></tr><tr><td>3</td><td>reducer 与纯函数测试</td><td>新增/移动/删除正确</td></tr><tr><td>4</td><td>repository、内存 mock、存储适配</td><td>延迟、取消、冲突测试</td></tr><tr><td>5</td><td>创建编辑表单与错误反馈</td><td>端到端添加任务</td></tr><tr><td>6</td><td>搜索、筛选、URL 参数</td><td>刷新恢复视图</td></tr><tr><td>7</td><td>异步竞态与撤销</td><td>旧响应不覆盖新状态</td></tr><tr><td>8</td><td>Transition、deferred、必要 memo</td><td>输入响应与录制基线</td></tr><tr><td>9</td><td>键盘操作与语义完善</td><td>全流程无鼠标可用</td></tr><tr><td>10</td><td>行为测试、StrictMode 清理</td><td>关键路径测试通过</td></tr><tr><td>11</td><td>生产构建与预览冒烟</td><td>lint/test/build 全绿</td></tr><tr><td>12</td><td>性能复测与修复</td><td>前后数据对比</td></tr><tr><td>13</td><td>边界、空数据、异常注入</td><td>清单逐项打勾</td></tr><tr><td>14</td><td>交付说明与复盘</td><td>演示、已知限制、后续项</td></tr></tbody></table></div>
+<p>功能测试至少覆盖：空标题校验、80 字边界、新增后出现在正确列、编辑后刷新保留、移动到完成再返回、删除后计数更新、无匹配结果、未知任务 ID、repository 冲突、请求失败重试、旧请求晚到、路由懒加载、页面刷新与 localStorage 损坏。交互测试覆盖键盘打开菜单、方向键移动、Escape 退出、焦点归还、表单 Enter 提交、状态消息播报。性能检查记录设备、任务量、构建模式与五次中位数。</p>
+<h2 id="常见误区">常见误区</h2>
+<div class="table-wrap"><table><thead><tr><th>误区</th><th>更准确的理解</th></tr></thead><tbody><tr><td>先做拖拽，再补键盘</td><td>先确定统一的移动 action 和状态模型，再选择交互载体</td></tr><tr><td>组件里直接读写 localStorage</td><td>存储细节藏在适配器，页面只接收业务结果</td></tr><tr><td>把派生列表、筛选和总数都存 state</td><td>它们会漂移，应从 <code class="inline">tasks</code> 计算</td></tr><tr><td>async 函数就是数据层</td><td>明确取消、冲突、错误分类和缓存生命周期才是边界</td></tr><tr><td>优化越多越专业</td><td>没有测量与复杂度的收益就是债务</td></tr></tbody></table></div>
+<h2 id="小挑战">小挑战</h2>
+<h3 id="挑战-1-画出创建任务的状态流">挑战 1：画出创建任务的状态流</h3>
+<p>画出创建任务从表单到持久化的状态流，标出所有 pending 与失败分支。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>草稿 → 校验 → <code class="inline">createRequested</code>（按钮禁用）→ repository <code class="inline">create</code> → <code class="inline">createSucceeded</code> 更新快照，或 <code class="inline">createFailed</code> 保留草稿并显示错误。冲突走 revision 拒绝分支，需要刷新快照或提示用户。</p>
+</details>
+<h3 id="挑战-2-纯函数测试-reducer">挑战 2：纯函数测试 reducer</h3>
+<p>为 reducer 写五个纯函数测试，不渲染任何组件。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>覆盖新增、同列追加位置、移动到新列、数量/位置边界、删除后总数变化。所有断言直接比较返回的 state，不需要 DOM。</p>
+</details>
+<h3 id="挑战-3-旧更新晚到">挑战 3：旧更新晚到</h3>
+<p>用两个可控 Promise 测试旧更新晚到，证明新快照不被覆盖。</p>
+<details class="fold">
+<summary>参考思路</summary>
+<p>先发起请求 A 再发起 B，让 B 先 resolve、A 后 resolve。断言界面显示 B 的结果；若 A 的写入发生，说明请求序号或 revision 检查失效。</p>
+</details>
+<h2 id="自测题">自测题</h2>
+<ol>
+<li>为什么任务状态应存一份，而三列列表作为派生数据？</li>
+<li><code class="inline">revision</code> 冲突在本地应用中有何价值？</li>
+<li><code class="inline">AbortController</code> 为什么不能完全代替过期响应检查？</li>
+<li>搜索状态放 URL query 与放组件 state 各有什么权衡？</li>
+<li>毕业项目“完成”的最小证据是什么？</li>
+</ol>
+<details class="fold">
+<summary>查看答案</summary>
+<ol>
+<li>避免实体状态与列位置两份事实不一致，列只是按 <code class="inline">status</code> 分组。</li>
+<li>识别基于旧快照的写入，防止覆盖新修改，并为未来协作冲突建立边界。</li>
+<li>Promise 可能已 resolve 或忽略取消，仍需 request ID/revision 判断结果是否仍有效。</li>
+<li>URL 便于刷新、分享和导航返回，组件 state 更简单但通常不持久；按是否需要可恢复视图决定。</li>
+<li>核心用户故事可操作、异常与键盘路径经过验证、自动化检查和生产冒烟通过，并记录性能与已知限制。</li>
+</ol>
+</details>
+<h2 id="官方参考">官方参考</h2>
+<ul>
+<li><a href="https://react.dev/reference/react/useReducer" target="_blank" rel="noopener">useReducer</a></li>
+<li><a href="https://react.dev/reference/react/useDeferredValue" target="_blank" rel="noopener">useDeferredValue</a></li>
+<li><a href="https://react.dev/reference/react/startTransition" target="_blank" rel="noopener">startTransition</a></li>
+<li><a href="https://react.dev/reference/react/Activity" target="_blank" rel="noopener">Activity</a></li>
+<li><a href="https://react.dev/blog/2025/10/01/react-19-2" target="_blank" rel="noopener">React 19.2 发布说明</a></li>
+</ul>
+<h2 id="小结">小结</h2>
+<p>毕业项目不是把前十一章代码拼在一起，而是做出一套能解释、能验证、能维护的方案。事实只有一份，依赖方向清晰，异常有恢复路径，键盘与自动化验证覆盖核心风险。完成标准是用户故事可操作、状态边界说得清、异常不丢数据、生产构建可部署。</p>
+<p>本篇是使用层的收尾。接下来进入<a href="../source/README.html" target="_blank" rel="noopener">源码分析路线</a>，把已经会用的 API 与运行时实现连接起来。也可以返回<a href="README.html" target="_blank" rel="noopener">学习路线</a>重新检查知识点清单。</p><div class="article-nav">
+    <a class="prev" href="../learning/11-testing-quality.html">← 测试、可访问性与发布质量</a>
+    <a class="next" href="../learning/13-react19-actions.html">React 19.2 Actions：从提交到反馈的完整链路 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

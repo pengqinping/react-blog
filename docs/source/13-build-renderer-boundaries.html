@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="用 bundles → inlinedHostConfigs → forks → host config 的路径定位「正在构建什么」。">
+<title>构建产物与 Renderer 边界：同一 Reconciler，不同宿主 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../source/index.html">源码解析</a> / 构建产物与 Renderer 边界：同一 Reconciler，不同宿主</div>
+  <div class="article-head">
+    <span class="badge dark">v19.2.0</span>
+    <h1>构建产物与 Renderer 边界：同一 Reconciler，不同宿主</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#你会学到">你会学到</a><a href="#先看现象-一个会抛错的占位文件-却支撑着所有渲染器">先看现象：一个会抛错的占位文件，却支撑着所有渲染器</a><a href="#从问题切入-react-dom-react-native-与-react-art-为什么不各写一套-fiber">从问题切入：react-dom、React Native 与 React ART 为什么不各写一套 Fiber</a><a href="#静态本地图">静态本地图</a><a href="#真实源码函数与路径表">真实源码函数与路径表</a><a href="#精选短代码-同一个接口-不同落地">精选短代码：同一个接口，不同落地</a><a href="#rollup-bundles-先确定-正在构建什么">Rollup bundles：先确定“正在构建什么”</a><a href="#forks-构建期替换-而不是运行时-if-else">forks：构建期替换，而不是运行时 if/else</a><a href="#开发与生产构建">开发与生产构建</a><a href="#react-reconciler-的-host-config-契约">react-reconciler 的 host config 契约</a><a href="#react-native-与-react-art-边界">React Native 与 React ART 边界</a><a href="#shared-shared-与-server-client-分叉">shared/shared 与 server/client 分叉</a><a href="#reactnoop-没有屏幕-但运行真实-reconciler">ReactNoop：没有屏幕，但运行真实 Reconciler</a><a href="#flight-fizz-再确认-不属于普通-reconciler">Flight/Fizz 再确认：不属于普通 Reconciler</a><a href="#本地可运行实验">本地可运行实验</a><a href="#调试验证步骤">调试验证步骤</a><a href="#常见误区">常见误区</a><a href="#小挑战">小挑战</a><a href="#自测题-先自己想-再展开答案">自测题（先自己想，再展开答案）</a><a href="#小结">小结</a><a href="#源码延伸阅读">源码延伸阅读</a></aside>
+    <article class="markdown"><h2 id="你会学到">你会学到</h2>
+<ul>
+<li>用 bundles → inlinedHostConfigs → forks → host config 的路径定位「正在构建什么」。</li>
+<li>解释为什么默认 <code class="inline">ReactFiberConfig.js</code> 抛错是保护措施而非 bug。</li>
+<li>对比 DOM、Fabric 与 ART 在共同协调概念之外的平台操作差异。</li>
+<li>确认 Flight/Fizz 不属于普通 Reconciler 的提交阶段。</li>
+</ul>
+<h2 id="先看现象-一个会抛错的占位文件-却支撑着所有渲染器">先看现象：一个会抛错的占位文件，却支撑着所有渲染器</h2>
+<p>打开 <code class="inline">ReactFiberConfig.js</code> 只看到「必须由具体 renderer shim」的抛错，但 DOM、React Native 与 ART 都跑着同一套 <code class="inline">workLoop</code>；<code class="inline">createInstance</code> 在 DOM 里创建元素，在 Fabric 里生成 native payload。构建期的 fork 替换解释了这件事。</p>
+<h3 id="从问题切入-react-dom-react-native-与-react-art-为什么不各写一套-fiber">从问题切入：react-dom、React Native 与 React ART 为什么不各写一套 Fiber</h3>
+<p>React 把“如何安排组件工作”和“如何操作具体平台”分开。Fiber、Lane、Hooks 更新队列、render/commit 工作循环属于通用协调内核；创建节点、插入子树、更新属性、处理事件与 hydration 属于 renderer 的 host config。阅读源码时若不知道构建期 fork，就会误以为 <code class="inline">ReactFiberConfig.js</code> 是唯一实现，或者把 <code class="inline">createInstance</code> 直接理解为 <code class="inline">document.createElement</code>。</p>
+<p>本文固定 React <code class="inline">v19.2.0</code>，提交 <code class="inline">ae74234e</code>，只讨论普通浏览器客户端 renderer、自定义 renderer 与测试 renderer 的边界，并再次确认 Flight/Fizz 不是普通 Reconciler 内部阶段。配套实验优先使用现有 <a href="../examples/CounterDemo.tsx" target="_blank" rel="noopener"><code class="inline">../examples/CounterDemo.tsx</code></a>；ReactNoop 实验放在 React 源码自己的测试 harness 中，不依赖博客系统。</p>
+<h2 id="静态本地图">静态本地图</h2>
+<p><img src="../diagrams/build-renderer-boundaries.svg" alt="React 构建与 renderer 边界" loading="lazy"></p>
+<p>可以把仓库看成“一个算法源、多个构建目标”：入口与 bundle type 决定输出给谁，forks 决定替换哪些模块，host config 决定怎样落地。server/client 条件导出进一步区分执行环境；Fizz 与 Flight 则各有请求、任务和协议生命周期，不应画成 <code class="inline">commitRoot</code> 前后的普通分支。</p>
+<h2 id="真实源码函数与路径表">真实源码函数与路径表</h2>
+<p>按 bundles → inlinedHostConfigs 查 shortName → forks 找替换文件 → 具体 host config 的顺序读；先确定构建目标，再读接口落地。</p>
+<div class="table-wrap"><table><thead><tr><th>路径</th><th>函数或入口</th><th>边界职责</th></tr></thead><tbody><tr><td><code class="inline">scripts/rollup/bundles.js</code></td><td><code class="inline">bundles</code>、<code class="inline">bundleTypes</code>、<code class="inline">moduleTypes</code></td><td>定义入口、输出渠道与 renderer/reconciler 分类</td></tr><tr><td><code class="inline">scripts/rollup/forks.js</code></td><td><code class="inline">ReactFiberConfig</code> fork 规则</td><td>按入口寻找对应 host config shim</td></tr><tr><td><code class="inline">scripts/shared/inlinedHostConfigs.js</code></td><td><code class="inline">inlinedHostConfigs</code></td><td>把入口映射到 dom、native、fabric、art、test、custom</td></tr><tr><td><code class="inline">scripts/rollup/build.js</code></td><td>Rollup/Closure 构建管线</td><td>生成开发、生产、profiling 等产物</td></tr><tr><td><code class="inline">packages/react-reconciler/src/ReactFiberConfig.js</code></td><td>抛错占位</td><td>未被 shim 时立即失败，避免静默使用空宿主</td></tr><tr><td><code class="inline">packages/react-reconciler/src/forks/ReactFiberConfig.custom.js</code></td><td><code class="inline">$$$config</code> 导出</td><td>把第三方传入的 HostConfig 接到 reconciler 模块接口</td></tr><tr><td><code class="inline">packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js</code></td><td><code class="inline">createInstance</code>、<code class="inline">commitUpdate</code></td><td>DOM 节点、属性、事件、hydration 等能力</td></tr><tr><td><code class="inline">packages/react-native-renderer/src/ReactFiberConfigFabric.js</code></td><td><code class="inline">createInstance</code>、clone 系列</td><td>Fabric shadow node 与持久化更新</td></tr><tr><td><code class="inline">packages/react-art/src/ReactFiberConfigART.js</code></td><td><code class="inline">createInstance</code>、<code class="inline">applyNodeProps</code></td><td>ART 图形节点与 Canvas/VML/SVG 后端</td></tr><tr><td><code class="inline">packages/react-noop-renderer/src/createReactNoop.js</code></td><td><code class="inline">createReactNoop</code></td><td>用内存对象模拟宿主，验证协调语义</td></tr><tr><td><code class="inline">packages/react-server/src/ReactFizzServer.js</code></td><td><code class="inline">createRequest</code>、<code class="inline">startWork</code></td><td>HTML/streaming SSR 的独立任务系统</td></tr><tr><td><code class="inline">packages/react-server/src/ReactFlightServer.js</code></td><td><code class="inline">createRequest</code>、<code class="inline">renderModelDestructive</code></td><td>RSC 模型序列化与模块引用</td></tr></tbody></table></div>
+<h2 id="精选短代码-同一个接口-不同落地">精选短代码：同一个接口，不同落地</h2>
+<p>forks 在构建期按 shortName 找替换文件，不是运行时 if/else；默认占位抛错是防止误用的保护措施。</p>
+<div class="code-block"><div class="code-lang">js</div><pre><code class="language-javascript">// DOM：按 namespace 创建节点
+domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
+
+// Fabric：取得 view config，创建 native shadow node
+const node = createNode(
+  tag,
+  viewConfig.uiViewClassName,
+  rootContainerInstance.containerTag,
+  updatePayload,
+  internalInstanceHandle,
+);
+
+// ART：按组件类型创建图形实例
+case TYPES.SHAPE:
+  instance = Mode.Shape();
+  instance._applyProps = applyShapeProps;</code></pre></div>
+<p>这不是三个 Reconciler。三份 host config 都满足 reconciler 所需接口，所以 begin/complete work、Lane、Suspense 和 commit 协调可以复用。平台差异被压缩到“实例是什么、怎样创建、怎样提交”；但 Suspense 呈现、事件模型、资源加载和 hydration 是否可用，仍取决于宿主能力。</p>
+<h2 id="rollup-bundles-先确定-正在构建什么">Rollup bundles：先确定“正在构建什么”</h2>
+<p><code class="inline">bundles.js</code> 不是一份运行时 import 清单，而是构建配置。一个 bundle 描述 <code class="inline">entry</code>、可用的 <code class="inline">bundleTypes</code>、<code class="inline">moduleType</code>、<code class="inline">global</code>、externals、压缩和包装策略。<code class="inline">react-dom</code>、<code class="inline">react-dom/client</code>、<code class="inline">react-dom/profiling</code> 都是不同入口；<code class="inline">react-art</code>、<code class="inline">react-native-renderer</code>、<code class="inline">react-native-renderer/fabric</code> 也分别构建。相同源码经过不同入口与渠道，可以得到浏览器脚本、Node CJS、UMD、RN 或 profiling 产物。</p>
+<p><code class="inline">moduleTypes</code> 的区分尤其重要：<code class="inline">ISOMORPHIC</code> 是 React 核心；<code class="inline">RENDERER</code> 会把 reconciler 内联进具体 renderer；<code class="inline">RECONCILER</code> 是独立 reconciler 包；还有操作特定 renderer 内部能力的 utils。于是 <code class="inline">react-dom/client</code> 的 bundle 里带着 DOM 版 reconciler，不意味着网页运行时还要再加载一份独立 <code class="inline">react-reconciler</code>。反之，自定义 renderer 调用 <code class="inline">Reconciler(HostConfig)</code> 时，消费的是独立 reconciler 包。</p>
+<p><code class="inline">bundleTypes</code> 表示环境与发布渠道，不是应用业务配置。<code class="inline">NODE_DEV</code>、<code class="inline">NODE_PROD</code>、<code class="inline">NODE_PROFILING</code>、<code class="inline">RN_OSS_DEV</code>、<code class="inline">FB_WWW_DEV</code> 等会共同影响 feature flags、externals、格式与文件名。看到一个源码分支时，必须同时确认当前 bundle type；不能仅凭 <code class="inline">__DEV__</code> 字样断言 npm 消费环境一定走它。</p>
+<h2 id="forks-构建期替换-而不是运行时-if-else">forks：构建期替换，而不是运行时 if/else</h2>
+<div class="code-block"><div class="code-lang">js</div><pre><code class="language-javascript">const foundFork = findNearestExistingForkFile(
+  './packages/react-reconciler/src/forks/ReactFiberConfig.',
+  rendererInfo.shortName,
+  '.js',
+);</code></pre></div>
+<p><code class="inline">inlinedHostConfigs.js</code> 先把入口关联到 <code class="inline">shortName</code>，forks 再寻找对应文件。例如 dom 找到 <code class="inline">ReactFiberConfig.dom.js</code>，它转导出 DOM host config；fabric 找到 <code class="inline">ReactFiberConfig.fabric.js</code>，转导出 <code class="inline">ReactFiberConfigFabric</code>。Jest 与 Flow 也遵循类似替换约定。因此仓库默认占位文件抛出 “This module must be shimmed by a specific renderer” 是保护措施，不是待修复的 bug。</p>
+<p>调用链可概括为：</p>
+<div class="code-block"><pre><code>bundle entry
+  -&gt; inlinedHostConfigs 查 shortName
+  -&gt; forks 找 ReactFiberConfig.&lt;shortName&gt;.js
+  -&gt; renderer 的 HostConfig 模块导出
+  -&gt; reconciler 中的 createInstance/commitUpdate 等调用
+
+第三方 react-reconciler
+  -&gt; ReactFiberConfig.custom.js
+  -&gt; $$$config.createInstance / $$$config.appendChild ...
+  -&gt; Reconciler(HostConfig) 的闭包参数</code></pre></div>
+<h2 id="开发与生产构建">开发与生产构建</h2>
+<p>开发与生产的差异不仅是压缩。构建管线会依据 bundle type 选择入口、条件替换、feature flags、错误码与包装方式；开发 JSX runtime 还会保留更丰富的组件来源信息。生产构建的 Closure 阶段即使先保留函数名，后续仍可能再次混淆；官方 <code class="inline">build.js</code> 还明确说明发布 source map 只覆盖空白与符号重命名，不会完整回到 Closure 之前。</p>
+<p>包入口也有开发/生产选择。以 <code class="inline">react-dom</code> 的 package exports 为例，<code class="inline">./client</code> 的默认入口是 <code class="inline">client.js</code>，<code class="inline">./server</code> 又按 node、browser、edge、worker 等条件分流；<code class="inline">react-server</code> 条件还有独立入口。调试 npm 包时看到的是这些入口最终选中的 bundle，不是 Vite 直接读取 <code class="inline">src</code>。不要通过修改 <code class="inline">node_modules</code> 验证源码行为；应固定版本，按公开入口与构建渠道分析。</p>
+<h2 id="react-reconciler-的-host-config-契约">react-reconciler 的 host config 契约</h2>
+<p>HostConfig 按能力分成几组。核心创建接口包括 <code class="inline">createInstance</code>、<code class="inline">createTextInstance</code>、<code class="inline">appendInitialChild</code>、<code class="inline">finalizeInitialChildren</code>、<code class="inline">shouldSetTextContent</code>，它们回答“新节点长什么样”。<code class="inline">getRootHostContext</code>、<code class="inline">getChildHostContext</code> 传递平台上下文，例如 DOM 用 namespace 区分 HTML、SVG、MathML，Fabric 用 <code class="inline">isInAPParentText</code> 一类信息约束文本宿主。</p>
+<p>mutation 能力包括 <code class="inline">appendChild</code>、<code class="inline">insertBefore</code>、<code class="inline">removeChild</code>、<code class="inline">commitUpdate</code>、<code class="inline">commitTextUpdate</code>、<code class="inline">hideInstance</code>；persistent 能力则改为 <code class="inline">cloneInstance</code>、child set、<code class="inline">finalizeContainerChildren</code>、<code class="inline">replaceContainerChildren</code>。DOM 与 ART 声明 <code class="inline">supportsMutation: true</code>；Fabric 通过 <code class="inline">ReactFiberConfigWithNoMutation</code> 关闭 mutation，并实现 persistent 路径。二者不是“新旧 API 名称不同”这么简单，而是提交策略不同。</p>
+<p>还有 <code class="inline">prepareForCommit</code>/<code class="inline">resetAfterCommit</code>、<code class="inline">preparePortalMount</code>、超时与微任务、事件优先级、ref 使用的 <code class="inline">getPublicInstance</code>、hydration、resources、singletons、test selectors 等可选能力。不支持的能力由 <code class="inline">ReactFiberConfigWithNoPersistence</code>、<code class="inline">WithNoHydration</code>、<code class="inline">WithNoResources</code> 等模块统一提供会抛错的 shim。因此“实现一个 createInstance 就能做 renderer”只适合最小演示，远不是完整契约。</p>
+<p>创建阶段也不能随意碰已挂载树。README 明确 <code class="inline">createInstance</code>、<code class="inline">appendInitialChild</code> 可修改正在构建的新节点，但不应修改其他已连接节点或注册父树事件；必须等节点确定上屏的工作应放 <code class="inline">commitMount</code>。这个约束保证 render 可被丢弃或重试，不会提前污染宿主。</p>
+<h2 id="react-native-与-react-art-边界">React Native 与 React ART 边界</h2>
+<p>React Native 不是“把 div 换成 View”的 DOM renderer。<code class="inline">ReactFabric.js</code> 用 <code class="inline">containerTag</code> 建立 root，调用 reconciler 的 <code class="inline">createContainer</code> 与 <code class="inline">updateContainer</code>；host config 通过 RN 私有接口取得 view config、属性 payload、public instance 与 Fabric UI manager。Node、事件和生命周期由原生桥及 renderer 共同处理。经典 Native 与 Fabric 还是不同入口，后者采用 persistent 更新，不能照搬 DOM 的 mutation 调试方法。</p>
+<p>React ART 则把元素映射到 Surface、Group、Shape、Text 等图形节点。<code class="inline">ReactART.js</code> 创建 ART 容器后使用 <code class="inline">updateContainerSync</code> 与 <code class="inline">flushSyncWork</code>，让子树与父生命周期同步提交；<code class="inline">ReactFiberConfigART.js</code> 的 <code class="inline">applyNodeProps</code> 处理 transform、fill、stroke、事件订阅与可见性。ART 源码注释还允许切到 DOM mode 调试 SVG，但那是 ART 后端选择，不表示 ART 就是 react-dom。</p>
+<h2 id="shared-shared-与-server-client-分叉">shared/shared 与 server/client 分叉</h2>
+<p><code class="inline">packages/shared</code> 放的是跨包共享语义，例如 ReactTypes、ReactSymbols、ReactVersion、feature flags，不是“所有 renderer 共用所有实现”。shared 文件本身也会 fork：<code class="inline">ReactFeatureFlags</code> 有 native-fb、native-oss、www、test-renderer 等变体；默认 <code class="inline">ReactFeatureFlags.js</code> 又是另一套配置。构建入口决定采用哪套 flags，因此实验代码必须固定 release channel。</p>
+<p>server/client 分叉发生在两个层次。第一层是包 exports 的条件解析，例如 <code class="inline">react-dom</code> 的 <code class="inline">react-server</code> 与 Node/browser 条件；第二层是 bundle 定义中的 <code class="inline">condition</code>，例如 React Server 版本与 <code class="inline">react-server-dom-*</code> 的 Flight server/client。打包器必须按目标环境生成正确模块图，运行时不能靠一个普通 <code class="inline">if</code> 把服务端文件变安全。</p>
+<p><code class="inline">shared/ReactSharedInternals.js</code> 只暴露 dispatcher、版本等内部协作字段，并不意味着可以在业务代码里依赖其结构。研究 shared 与 src 分叉时，应先确认当前 import 最终解析到哪个文件，再讨论行为；否则很容易把 test flag 或 FB 专用分支写成 OSS 默认结论。</p>
+<h2 id="reactnoop-没有屏幕-但运行真实-reconciler">ReactNoop：没有屏幕，但运行真实 Reconciler</h2>
+<p><code class="inline">ReactNoop.js</code> 把 <code class="inline">createReactNoop(ReactFiberReconciler, true)</code> 的接口导出，<code class="inline">useMutation</code> 为 true；persistent 版本传 false。<code class="inline">createReactNoop</code> 在内存中维护 <code class="inline">rootID</code>、<code class="inline">children</code>、<code class="inline">pendingChildren</code> 与 host instance，创建 reconciler 后暴露 <code class="inline">createRoot</code>、<code class="inline">render</code>、<code class="inline">flushSync</code>、<code class="inline">flushPassiveEffects</code>、<code class="inline">getChildrenAsJSX</code>、<code class="inline">dumpTree</code> 等测试工具。</p>
+<p>它的价值是隔离 DOM：可以直接检查 commit 后的宿主树、pending 树、yield 日志与 host update 计数，又仍走真实 Fiber、Lane 和更新队列。<code class="inline">startTrackingHostCounters</code>/<code class="inline">stopTrackingHostCounters</code> 能统计宿主更新或 clone 次数，帮助验证 bailout 是否真的减少宿主工作。ReactNoop 不是浏览器、不是 DOM 模拟器，也不是生产 UI renderer；无法用它验证布局、绘制或真实浏览器事件。</p>
+<h2 id="flight-fizz-再确认-不属于普通-reconciler">Flight/Fizz 再确认：不属于普通 Reconciler</h2>
+<p>普通 Reconciler 的路径是元素更新进入 Fiber，经 render/commit 调用 host config。Fizz 则从 <code class="inline">renderToPipeableStream</code>/<code class="inline">renderToReadableStream</code> 创建 request，管理 render tasks、pinged tasks、Suspense segments 与 completed queues，最后由 <code class="inline">ReactFizzConfigDOM</code> 输出 HTML 和 completion instructions。<code class="inline">startWork</code> 不是 <code class="inline">performConcurrentWorkOnRoot</code> 的别名，Fizz 也不以客户端 <code class="inline">commitRoot</code> 产生服务器 DOM。</p>
+<p>Flight 从 <code class="inline">createRequest(model, clientManifest)</code> 开始，<code class="inline">renderElement</code>/<code class="inline">renderModelDestructive</code> 求值 Server Component，把 Client Reference 转为模块元数据，并以 model/error/module 等 row/chunk 输出。客户端 <code class="inline">createFromReadableStream</code> 与 <code class="inline">processFullStringRow</code> 解析协议，<code class="inline">resolveModule</code> 加载真实客户端模块。它输出的是 React 模型，不是 HTML，也不在服务端跑普通客户端 commit。</p>
+<p><code class="inline">ReactFiberConfig</code>、<code class="inline">ReactServerStreamConfig</code>、<code class="inline">ReactFizzConfig</code>、<code class="inline">ReactFlightServerConfig</code>、<code class="inline">ReactFlightClientConfig</code> 在 forks 中是不同替换点，正说明它们不是同一接口的不同名字。Fizz 与 Flight 可以组合，hydration 之后也可能进入普通 Reconciler；但跨过边界后要重新说明入口、数据格式与生命周期。</p>
+<h2 id="本地可运行实验">本地可运行实验</h2>
+<p>先预测 dom-browser 会落到哪个 config 文件，再沿 bundles → shortName → forks 的路径验证。</p>
+<p>实验一不需要新工程：在现有 Vite React 页面挂载 <code class="inline">CounterDemo</code>，打开 DevTools，确认 <code class="inline">root.render</code> 进入 <code class="inline">updateContainer</code>，最终在 DOM host config 的 <code class="inline">createInstance</code>/<code class="inline">commitUpdate</code> 落地。把连续三次 <code class="inline">+1</code> 与单独三次点击对比，记录 render 次数、宿主文本更新和最终 DOM；再用 ReactNoop 做同样的状态语义实验，比较“协调结果”而不要比较像素布局。</p>
+<p>实验二在 React 源码测试 harness 中运行，先进入 <code class="inline">/tmp/react-19.2-source</code> 并安装仓库依赖，然后执行现有测试：</p>
+<div class="code-block"><div class="code-lang">sh</div><pre><code class="language-bash">yarn test ReactHooksWithNoopRenderer --runInBand</code></pre></div>
+<p>最小测试片段可参照仓库 <code class="inline">ReactHooksWithNoopRenderer-test.js</code> 的写法，注意使用测试环境提供的 <code class="inline">act</code> 与 <code class="inline">waitForAll</code>，不要从普通 Vite 页面导入内部 Noop：</p>
+<div class="code-block"><div class="code-lang">jsx</div><pre><code class="language-javascript">let setCount;
+function Counter() {
+  const [count, updateCount] = useState(0);
+  setCount = updateCount;
+  return &lt;span prop={count} /&gt;;
+}
+const root = ReactNoop.createRoot();
+root.render(&lt;Counter /&gt;);
+await waitForAll(['Counter:0']);
+await act(() =&gt; {
+  setCount(c =&gt; c + 1);
+  setCount(c =&gt; c + 1);
+});
+expect(root).toMatchRenderedOutput(&lt;span prop={2} /&gt;);</code></pre></div>
+<p>实验三从 bundles 反查产物：选择 <code class="inline">react-dom/client</code>、<code class="inline">react-native-renderer/fabric</code>、<code class="inline">react-art</code> 三个入口，在 <code class="inline">bundles.js</code> 找 bundle type 与 externals，再在 <code class="inline">inlinedHostConfigs.js</code> 找 shortName，最后落到对应 <code class="inline">ReactFiberConfig.*.js</code>。这张路径表比背包名更能抵抗版本变化。</p>
+<h2 id="调试验证步骤">调试验证步骤</h2>
+<p>自定义 renderer 调试时，先打印 HostConfig 的 <code class="inline">rendererVersion</code>、<code class="inline">rendererPackageName</code>、<code class="inline">supportsMutation</code>、<code class="inline">supportsPersistence</code>，确认 reconciler 选择了哪组接口。若在 mutation renderer 调用 <code class="inline">cloneInstance</code> 却得到 “does not support persistence”，检查能力声明与 commit 实现是否混搭；若创建成功但更新不落地，检查 mutation/persistent 两套接口是否完整，而不是先改 Fiber diff。</p>
+<p>DOM 实验中断点 <code class="inline">createInstance</code> 时观察 <code class="inline">rootContainerInstance</code> 与 <code class="inline">hostContext</code>；切到 SVG 再运行，比较 namespace 和 <code class="inline">createElementNS</code> 分支。Fabric 阅读则跟踪 view config、update payload 与 clone 后的 shadow node。ART 可临时使用源码支持的 DOM mode 观察 SVG，但应注明这改变了后端，不能据此推断 Canvas 像素结果。</p>
+<p>验证 Flight/Fizz 时从各自 request 函数开始，检查函数名与协议。Fizz 搜索 boundary/segment instruction；Flight 搜索 model/module row。若断点落在 <code class="inline">commitRoot</code>，说明已经进入客户端渲染或水合阶段，不是服务器协议生成阶段。</p>
+<h2 id="常见误区">常见误区</h2>
+<ul>
+<li><strong>每个平台都有独立 Fiber 算法。</strong> 错，平台差异主要在 host config 与提交模式。</li>
+<li><strong>react-dom bundle 外还会自动加载 react-reconciler。</strong> 错，RENDERER 通常内联 reconciler。</li>
+<li><strong>ReactFiberConfig.js 的抛错说明 React 坏了。</strong> 它正是防止忘记构建期 shim 的护栏。</li>
+<li><strong>实现 createInstance 就完成 renderer。</strong> 创建、提交、事件、优先级、hydration 等能力都必须匹配。</li>
+<li><strong>Fabric 与 DOM 都叫 appendChild。</strong> Fabric 主要走 persistent clone/child set，不是直接 DOM mutation。</li>
+<li><strong>shared 文件没有分叉。</strong> feature flags 等 shared 模块也有 renderer/release channel 变体。</li>
+<li><strong>Flight/Fizz 是 Reconciler 的 server 模式。</strong> 它们有独立 request、任务与协议，只有后续客户端阶段才接入普通 Reconciler。</li>
+</ul>
+<h2 id="小挑战">小挑战</h2>
+<details class="fold">
+<summary>挑战 1：第三方 renderer 为什么不用修改默认的 <code class="inline">ReactFiberConfig.js</code>？</summary>
+<p><strong>验收标准</strong>：能指出 npm 版 reconciler 使用 <code class="inline">ReactFiberConfig.custom.js</code>，把传入的 HostConfig 映射为内部模块导出。</p>
+<p><strong>参考答案</strong>：仓库构建用 fork 替换占位文件；第三方 renderer 消费的 reconciler 包则通过 <code class="inline">custom.js</code> 把宿主传入的 HostConfig 接到内部接口，因此不需要改动默认文件。</p>
+</details>
+<details class="fold">
+<summary>挑战 2：<code class="inline">supportsMutation</code> 与 <code class="inline">supportsPersistence</code> 为什么要互斥选择？</summary>
+<p><strong>验收标准</strong>：能说明二者对应不同的宿主提交算法，同时提供或都不提供会让 commit 调用不匹配的接口。</p>
+<p><strong>参考答案</strong>：它们声明宿主支持的提交方式：mutation 直接修改已有实例，persistence 通过克隆/替换实例。commit 会据此选择调用路径，因此必须明确且互斥地声明。</p>
+</details>
+<h2 id="自测题-先自己想-再展开答案">自测题（先自己想，再展开答案）</h2>
+<details class="fold">
+<summary>从 <code class="inline">react-dom/client</code> 入口画出 bundles → inlinedHostConfigs →…</summary>
+<p><strong>题目</strong>：从 <code class="inline">react-dom/client</code> 入口画出 bundles → inlinedHostConfigs → forks → DOM config 的完整路径。</p>
+<p><strong>答案</strong>：先定位 <code class="inline">RENDERER</code> bundle，再找 <code class="inline">dom-browser</code> shortName，最后通过 <code class="inline">ReactFiberConfig.dom.js</code> 转导出 <code class="inline">ReactFiberConfigDOM</code>。</p>
+</details>
+<details class="fold">
+<summary>比较 ART 的 <code class="inline">applyNodeProps</code> 与 DOM 的 <code class="inline">commitUpdate</code>，列出三者都依赖…</summary>
+<p><strong>题目</strong>：比较 ART 的 <code class="inline">applyNodeProps</code> 与 DOM 的 <code class="inline">commitUpdate</code>，列出三者都依赖的协调概念和各自平台操作。</p>
+<p><strong>答案</strong>：共同依赖 Fiber 更新与提交调度；DOM 操作元素属性，Fabric 生成 native payload/clone shadow node，ART 更新图形 transform、fill、stroke 与订阅。</p>
+</details>
+<details class="fold">
+<summary>为什么第三方 renderer 不用修改默认 <code class="inline">ReactFiberConfig.js</code>？</summary>
+<p><strong>题目</strong>：为什么第三方 renderer 不用修改默认 <code class="inline">ReactFiberConfig.js</code>？</p>
+<p><strong>答案</strong>：npm reconciler 使用 <code class="inline">ReactFiberConfig.custom.js</code>，把传入 HostConfig 映射为 reconciler 内部模块导出。</p>
+</details>
+<details class="fold">
+<summary><code class="inline">supportsMutation</code> 与 <code class="inline">supportsPersistence</code> 为什么应互斥选择？</summary>
+<p><strong>题目</strong>：<code class="inline">supportsMutation</code> 与 <code class="inline">supportsPersistence</code> 为什么应互斥选择？</p>
+<p><strong>答案</strong>：它们对应不同的宿主提交算法；同时提供或缺失会让 commit 调用不匹配的接口。</p>
+</details>
+<details class="fold">
+<summary>ReactNoop 的 host counter 能证明什么？</summary>
+<p><strong>题目</strong>：ReactNoop 的 host counter 能证明什么？</p>
+<p><strong>答案</strong>：证明协调过程产生多少次模拟宿主更新或 clone，不能证明真实 DOM、浏览器布局或原生线程性能。</p>
+</details>
+<details class="fold">
+<summary>Flight 的 <code class="inline">resolveModule</code> 为什么不是 <code class="inline">createInstance</code>？</summary>
+<p><strong>题目</strong>：Flight 的 <code class="inline">resolveModule</code> 为什么不是 <code class="inline">createInstance</code>？</p>
+<p><strong>答案</strong>：它解析客户端模块引用并取得真实模块；<code class="inline">createInstance</code> 是之后客户端 renderer 创建宿主实例的 host config 接口。</p>
+</details>
+<h2 id="小结">小结</h2>
+<ul>
+<li>一个协调内核源，多个构建目标；入口与 bundle type 决定输出给谁。</li>
+<li>forks 在构建期替换 <code class="inline">ReactFiberConfig</code>，不是运行时分支。</li>
+<li>host config 决定节点创建、属性更新、事件与 hydration 如何落到具体平台。</li>
+<li>Fizz 与 Flight 有各自的请求/任务/协议生命周期，不属于普通 Reconciler 提交阶段。</li>
+</ul>
+<h2 id="源码延伸阅读">源码延伸阅读</h2>
+<ul>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/scripts/rollup/bundles.js" target="_blank" rel="noopener">Rollup bundle 定义</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/scripts/rollup/forks.js" target="_blank" rel="noopener">Rollup forks</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/scripts/shared/inlinedHostConfigs.js" target="_blank" rel="noopener">内联 host config 入口映射</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/scripts/rollup/packaging.js" target="_blank" rel="noopener">包入口与条件导出处理</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-dom/package.json" target="_blank" rel="noopener">react-dom 条件导出</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/ReactFiberConfig.js" target="_blank" rel="noopener">reconciler 占位 config</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/forks/ReactFiberConfig.custom.js" target="_blank" rel="noopener">第三方 HostConfig shim</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js" target="_blank" rel="noopener">DOM host config</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-native-renderer/src/ReactFiberConfigFabric.js" target="_blank" rel="noopener">Fabric host config</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-art/src/ReactFiberConfigART.js" target="_blank" rel="noopener">ART host config</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-noop-renderer/src/createReactNoop.js" target="_blank" rel="noopener">ReactNoop 实现</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/__tests__/ReactHooksWithNoopRenderer-test.js" target="_blank" rel="noopener">ReactNoop Hooks 测试 harness</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-server/src/ReactFizzServer.js" target="_blank" rel="noopener">Fizz server</a></li>
+<li><a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-server/src/ReactFlightServer.js" target="_blank" rel="noopener">Flight server</a></li>
+</ul><div class="article-nav">
+    <a class="prev" href="../source/12-devtools-debugging.html">← DevTools 与真实项目调试：从一次 setState 追到 Reconciler</a>
+    <span></span>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>

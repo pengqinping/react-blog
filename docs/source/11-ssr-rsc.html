@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="区分 Fizz 的 HTML/streaming 目标与 Flight 的 RSC 模型载荷目标。">
+<title>SSR、Streaming 与 RSC 边界 · React 从入门到源码</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">R</span><span>React 从入门到源码</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../learning/index.html">入门教程</a><a href="../source/index.html">源码解析</a><a href="../guide/index.html">路线地图</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../source/index.html">源码解析</a> / SSR、Streaming 与 RSC 边界</div>
+  <div class="article-head">
+    <span class="badge dark">v19.2.0</span>
+    <h1>SSR、Streaming 与 RSC 边界</h1>
+    
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#你会学到">你会学到</a><a href="#先看现象-同样的组件-服务端却吐出两种完全不同的协议">先看现象：同样的组件，服务端却吐出两种完全不同的协议</a><a href="#从问题切入-ssr-与-rsc-都在服务端运行-为什么是两套系统">从问题切入：SSR 与 RSC 都在服务端运行，为什么是两套系统</a><a href="#静态架构图">静态架构图</a><a href="#真实源码函数表">真实源码函数表</a><a href="#精选短代码与调用链">精选短代码与调用链</a><a href="#mermaid-流程图">Mermaid 流程图</a><a href="#调试验证方法">调试验证方法</a><a href="#配套实验操作-fizz-与-flight-分开验证">配套实验操作：Fizz 与 Flight 分开验证</a><a href="#配套实验操作-fizz-与-flight-分开验证-2">配套实验操作：Fizz 与 Flight 分开验证</a><a href="#常见误解">常见误解</a><a href="#小挑战">小挑战</a><a href="#自测题-先自己想-再展开答案">自测题（先自己想，再展开答案）</a><a href="#小结">小结</a><a href="#延伸源码">延伸源码</a></aside>
+    <article class="markdown"><h2 id="你会学到">你会学到</h2>
+<ul>
+<li>区分 Fizz 的 HTML/streaming 目标与 Flight 的 RSC 模型载荷目标。</li>
+<li>解释 shell ready 与 all ready、boundary/segment 指令的关系。</li>
+<li>读懂 Client Reference 从服务端到 client manifest 与 module row 的路径。</li>
+<li>避免把 RSC 当成 Reconciler 里的一个开关或普通 Hook。</li>
+</ul>
+<h2 id="先看现象-同样的组件-服务端却吐出两种完全不同的协议">先看现象：同样的组件，服务端却吐出两种完全不同的协议</h2>
+<p>对同一棵组件树，SSR 响应里出现 <code class="inline">&lt;!--$?--&gt;</code>、<code class="inline">$RC(...)</code>、<code class="inline">$RS(...)</code> 这类 HTML 注释与指令；RSC 响应里则是一行行 row、模块引用与 props。两者都在服务端执行，却不是同一套系统。</p>
+<h3 id="从问题切入-ssr-与-rsc-都在服务端运行-为什么是两套系统">从问题切入：SSR 与 RSC 都在服务端运行，为什么是两套系统</h3>
+<p>SSR 要生成 HTML，并让浏览器中的 React 复用已有 DOM；RSC 要生成一种可跨网络解析的 React 模型载荷，其中 Server Component 被求值，Client Component 以模块引用保留。它们可以组合，但协议、入口与责任不同。</p>
+<p>React 19.2 中，DOM SSR/streaming 由 Fizz 实现，核心在 <code class="inline">react-server/src/ReactFizzServer.js</code> 与 DOM host config；RSC 由 Flight 实现，核心在 <code class="inline">ReactFlightServer.js</code> 与 <code class="inline">react-client/src/ReactFlightClient.js</code>。RSC 不是 Reconciler 内置的普通 Hook，也不是在现有组件里加一个开关就自动获得。它依赖编译期指令、服务端/客户端条件导出、bundler manifest 与运行时 stream 解析。</p>
+<p>本章先建立 Fizz 的 shell—boundary—segment—hydration 链，再建立 Flight 的 model—row—module 链，最后明确二者的边界和工具要求。</p>
+<h2 id="静态架构图">静态架构图</h2>
+<div class="code-block"><pre><code>SSR / Fizz
+renderToPipeableStream / renderToReadableStream
+  -&gt; createRequest -&gt; startWork -&gt; performWork
+  -&gt; renderSuspenseBoundary
+       fallback segment + content segment
+  -&gt; flushCompletedQueues
+       root + boundary comments + completion instructions
+  -&gt; 浏览器增量解析 HTML
+  -&gt; hydrateRoot
+       tryToClaimNextHydratableInstance / Text / Suspense
+       mismatch -&gt; client render 恢复
+
+RSC / Flight
+Server Component tree
+  -&gt; createRequest(model, clientManifest)
+  -&gt; renderElement / renderModelDestructive
+       Server Function 求值
+       Client Reference 序列化为模块元数据
+       Promise / Lazy / 对象 -&gt; row/chunk
+  -&gt; startFlowing
+  -&gt; createFromReadableStream / createFromFetch
+  -&gt; processBinaryChunk -&gt; processFullStringRow
+  -&gt; resolveModule / resolveModel -&gt; React element tree</code></pre></div>
+<p>Fizz 的“streaming”是把 HTML 与替换指令按完成顺序发给浏览器；Flight 的“streaming”是把带 id/tag 的模型 chunk 按依赖完成顺序发给客户端。二者都可能使用 Suspense，但 chunk 格式并不相同。</p>
+<h2 id="真实源码函数表">真实源码函数表</h2>
+<p>Fizz 走 <code class="inline">ReactFizzServer</code> + DOM host config；Flight 走 <code class="inline">ReactFlightServer</code> + <code class="inline">ReactFlightClient</code>。不要把它们画成 <code class="inline">commitRoot</code> 前后的普通分支。</p>
+<div class="table-wrap"><table><thead><tr><th>函数</th><th>所在文件</th><th>责任</th></tr></thead><tbody><tr><td><code class="inline">renderToPipeableStream</code></td><td><code class="inline">packages/react-dom/src/server/ReactDOMFizzServerNode.js</code></td><td>Node 入口，创建 request、startWork、连接 Writable</td></tr><tr><td><code class="inline">renderToReadableStream</code></td><td>同上</td><td>Web Streams 入口，shell ready 后返回 ReadableStream</td></tr><tr><td><code class="inline">createRequest / performWork</code></td><td><code class="inline">packages/react-server/src/ReactFizzServer.js</code></td><td>管理 render tasks、retry pinged tasks、flush completed queues</td></tr><tr><td><code class="inline">renderSuspenseBoundary</code></td><td>同上</td><td>为 fallback/content 建 segment，同步尝试 content，挂起则稍后重试</td></tr><tr><td><code class="inline">flushCompletedQueues</code></td><td>同上</td><td>按 root、client-rendered、completed、partial boundary 顺序输出</td></tr><tr><td><code class="inline">writeStartPendingSuspenseBoundary</code></td><td><code class="inline">packages/react-dom-bindings/src/server/ReactFizzConfigDOM.js</code></td><td>输出带 boundary id 的占位标记</td></tr><tr><td><code class="inline">writeCompletedSegmentInstruction</code></td><td>同上</td><td>输出把延迟 segment 插入占位位置的指令</td></tr><tr><td><code class="inline">writeCompletedBoundaryInstruction</code></td><td>同上</td><td>输出替换整个 boundary 的完成指令</td></tr><tr><td><code class="inline">tryToClaimNextHydratableInstance</code></td><td><code class="inline">packages/react-reconciler/src/ReactFiberHydrationContext.js</code></td><td>校验并认领服务端 DOM 节点</td></tr><tr><td><code class="inline">retrySuspenseComponentWithoutHydrating</code></td><td><code class="inline">packages/react-reconciler/src/ReactFiberBeginWork.js</code></td><td>hydration mismatch 后恢复客户端渲染</td></tr><tr><td><code class="inline">createRequest</code></td><td><code class="inline">packages/react-server/src/ReactFlightServer.js</code></td><td>用 model 与 client manifest 创建 Flight request</td></tr><tr><td><code class="inline">renderElement / renderModelDestructive</code></td><td>同上</td><td>求值 Server Component，递归序列化 Client 模型</td></tr><tr><td><code class="inline">serializeThenable / emitModelChunk</code></td><td>同上</td><td>将 Promise 与模型输出成 id:JSON row</td></tr><tr><td><code class="inline">createFromReadableStream</code></td><td><code class="inline">packages/react-server-dom-webpack/src/client/ReactFlightDOMClientBrowser.js</code></td><td>读取 Web Stream 并返回 root thenable</td></tr><tr><td><code class="inline">processFullStringRow / resolveModule</code></td><td><code class="inline">packages/react-client/src/ReactFlightClient.js</code></td><td>按 row tag 初始化 model、module、error、stream 等 chunk</td></tr><tr><td><code class="inline">resolveClientReferenceMetadata</code></td><td><code class="inline">packages/react-server-dom-webpack/src/server/ReactFlightServerConfigWebpackBundler.js</code></td><td>用 client manifest 解析模块 id、chunks 与导出名</td></tr></tbody></table></div>
+<h2 id="精选短代码与调用链">精选短代码与调用链</h2>
+<p>三类写入指令分别对应 pending boundary、完成的 boundary 与完成的 segment；记住 shell ready 不等于 all ready。</p>
+<p>Fizz 的 Node 入口不是把整棵树先转成字符串再返回。<code class="inline">renderToPipeableStream</code> 创建 request、调用 <code class="inline">startWork</code>，返回带 <code class="inline">pipe</code> 与 <code class="inline">abort</code> 的对象；<code class="inline">pipe</code> 设置 destination，处理 drain/error/close。<code class="inline">renderToReadableStream</code> 则在 <code class="inline">onShellReady</code> 时创建 Web ReadableStream，并通过 pull 启动 <code class="inline">startFlowing</code>。shell ready 不等于 all ready。</p>
+<p><code class="inline">renderSuspenseBoundary</code> 为每个边界创建 fallback segment 与 content segment。普通 render 先同步尝试 content：成功就省略 fallback；挂起或错误时才安排 fallback，并保留 content task 等待 ping。prerender 路径相反，会先渲染 fallback，再异步渲染 content。不要把 prerender 与面向实时请求的 streaming 混成同一顺序。</p>
+<p>Fizz 的输出由 DOM host config 完成：</p>
+<div class="code-block"><div class="code-lang">js</div><pre><code class="language-javascript">writeStartPendingSuspenseBoundary(...); // &lt;!--$?--&gt;
+writeCompletedBoundaryInstruction(...); // $RC(...)
+writeCompletedSegmentInstruction(...);  // $RS(...)</code></pre></div>
+<p>这里注释只示意类别，真实函数还可能使用 script 格式、external runtime 或 data 格式。<code class="inline">flushCompletedQueues</code> 的优先顺序很有意义：先 root，再已输出的 client-rendered boundaries，再完整完成的 boundaries，最后 partial boundaries；destination 返回 false 时保留未完成项，等待 drain。</p>
+<p>Flight 的基本 row 由 <code class="inline">emitModelChunk</code> 形成：</p>
+<div class="code-block"><div class="code-lang">js</div><pre><code class="language-javascript">const row = id.toString(16) + ':' + json + '\n';</code></pre></div>
+<p>id 是十六进制 chunk 标识，冒号后是 JSON 或带 tag 的内容。<code class="inline">renderElement</code> 对普通函数且不是 Client Reference 的情况调用 <code class="inline">renderFunctionComponent</code>，这表示 Server Component 求值；Client Reference 最终走 <code class="inline">renderClientElement</code>，以 element 数组中的模块引用交给客户端解析。ref 在 Server Component 路径会被拒绝。</p>
+<p>Promise 通过 <code class="inline">serializeThenable</code> 分配 task id；pending 时先发引用，fulfilled 后重试并输出结果 row，rejected 则输出 error chunk。大对象可能 outline/defer，客户端可用 <code class="inline">$L...</code> lazy 引用或普通 id 引用。<code class="inline">processFullStringRow</code> 用 <code class="inline">I</code> 初始化 module、<code class="inline">H</code> 处理 hint、<code class="inline">E</code> 处理 error、<code class="inline">R/r</code> 开始 stream、<code class="inline">C</code> 停止 stream，其余默认按 JSON model 解析。</p>
+<h2 id="mermaid-流程图">Mermaid 流程图</h2>
+<div class="code-block"><div class="code-lang">mermaid</div><pre><code class="language-mermaid">flowchart TD
+  A[服务端 React tree] --&gt; B{目标是 HTML 还是 RSC model}
+  B --&gt;|HTML| C[Fizz createRequest/startWork]
+  C --&gt; D[同步 shell + Suspense segments]
+  D --&gt; E[flush root 与可完成 boundaries]
+  E --&gt; F[浏览器增量获得 HTML]
+  F --&gt; G[hydrateRoot 认领 DOM]
+  G --&gt; H{结构/属性匹配}
+  H --&gt;|是| I[挂事件并继续水合]
+  H --&gt;|否| J[恢复 client render]
+  B --&gt;|RSC model| K[Flight createRequest + clientManifest]
+  K --&gt; L[render Server Components]
+  L --&gt; M[Client Reference -&gt; module metadata]
+  M --&gt; N[emitModelChunk / Promise rows]
+  N --&gt; O[createFromReadableStream]
+  O --&gt; P[processFullStringRow]
+  P --&gt; Q[resolveModule + resolveModel]
+  Q --&gt; R[客户端 React tree]</code></pre></div>
+<p>hydration mismatch 不是“React 把整页重新渲染”的唯一策略；<code class="inline">throwOnHydrationMismatch</code> 抛出内部控制流，边界可以 <code class="inline">retrySuspenseComponentWithoutHydrating</code> 转为客户端渲染。源码注释把它视为 recoverable error，说明 UI 可能仍正确，但服务端复用的性能收益已经损失。</p>
+<p>Fizz 的 request 还管理 abortableTasks、pingedTasks、completedBoundaries、partialBoundaries 等集合。Promise 完成后并不是直接调用用户 render，而是 ping task、进入 performWork，再决定哪些 segment 可 flush。<code class="inline">flushCompletedQueues</code> 写满一个 item 后会等待 destination drain，避免无节制堆积。这个背压视角说明 streaming 不是“把结果数组一次性 join”，而是生产者与可写流之间的持续协作。</p>
+<p>hydration 与 streaming 也要分开计时。HTML 可以先到达并显示 fallback，边界内容稍后通过 completion instruction 补齐；React 脚本加载后开始水合，遇到尚未完成的边界会按 dehydrated Suspense 状态等待或安排工作。因此“浏览器看见内容”“React 认领 DOM”“组件开始交互”可能不是同一时刻。性能分析应分别记录 HTML 到达、脚本执行、水合与交互就绪，而不是只用一个 load 事件概括。</p>
+<h2 id="调试验证方法">调试验证方法</h2>
+<p>Fizz 从 <code class="inline">startWork</code> 入手：它用 microtask 执行 <code class="inline">performWork</code>，另用 scheduleWork 做状态转换与 early preloads。<code class="inline">performWork</code> 重试 pingedTasks，随后 <code class="inline">flushCompletedQueues</code>。<code class="inline">flushCompletedQueues</code> 在 pendingRootTasks 非零时不输出 root；shell 完成后写 root，再处理边界队列。这个顺序解释了为什么 onShellReady 可以早于所有 Suspense 内容完成。</p>
+<p>接着读 <code class="inline">ReactFizzConfigDOM.js</code> 的 boundary 与 segment instruction。pending boundary 需要 id；完成 boundary 与完成 segment 使用不同指令：前者替换整个边界，后者把内容放进指定 segment placeholder。源码还会记录已发送哪些 instruction 函数，首次发送完整实现，后续复用。调试网络响应时应搜索注释与 <code class="inline">$RC/$RS</code> 等类别，而不是假设内容一定以单个 script 到达。</p>
+<p>hydration 读 <code class="inline">ReactFiberHydrationContext.js</code> 的 <code class="inline">tryToClaimNextHydratableInstance</code>、<code class="inline">tryToClaimNextHydratableTextInstance</code>、<code class="inline">claimNextHydratableSuspenseInstance</code>。它们沿 server DOM 游标认领节点并校验类型、props 或文本；不匹配时调用 <code class="inline">throwOnHydrationMismatch</code>。<code class="inline">mountDehydratedSuspenseComponent</code> 对已显示正确内容的边界安排 OffscreenLane，对需要客户端渲染的 fallback 安排 Default/DefaultHydrationLane。水合不是一次性开关，而是有 Lane 与边界状态的过程。</p>
+<p>Flight 从 <code class="inline">createRequest</code> 与 <code class="inline">startWork</code> 开始，进入 <code class="inline">renderModelDestructive</code>。重点检查 element、Client Reference、thenable、plain object 与 array 分支。Server Component 在服务端执行；Client Component 不把函数源码发送给客户端，而是通过 bundler 元数据引用模块。Map、Set、Date、BigInt、typed array、stream 等有专门编码；普通 class 或带方法对象会被拒绝。</p>
+<p>webpack 配置的 <code class="inline">resolveClientReferenceMetadata</code> 用 <code class="inline">$$id</code> 查 <code class="inline">ClientManifest</code>，得到 module id、chunks 与 export name，并处理 async module。找不到模块会抛出 “Could not find the module ... in the React Client Manifest”。客户端 <code class="inline">resolveModule</code> 再通过 bundler 的 <code class="inline">resolveClientReference</code>、preload 与 chunk 等待机制取得真实模块。缺 manifest、版本错配或条件导出错误都会在这里暴露，而不是靠 Reconciler 自动修复。</p>
+<h2 id="配套实验操作-fizz-与-flight-分开验证">配套实验操作：Fizz 与 Flight 分开验证</h2>
+<p>先预测 streaming 响应里 root、pending boundary、completed boundary/segment 的出现顺序，再用 curl 保存一次响应逐项标注。</p>
+<p>本页系列没有独立 demo，使用两个最小工程，避免把协议混在一起。SSR 实验用 Node 服务调用 <code class="inline">renderToPipeableStream</code>，页面包含一个延迟 Promise 支撑的 Suspense 子树。用 curl 持续读取响应，记录 root HTML 何时到达、fallback 与 boundary 注释何时到达、完成指令何时替换；浏览器打开后再用 DevTools 查看 hydration。比较没有 Suspense 边界与有边界时的首字节时间。</p>
+<p>Flight 实验需要真正支持 RSC 的 bundler/框架，而不是把 <code class="inline">react-server-dom-webpack/client</code> 塞进普通 Vite SPA。用一个支持 React Server Components 的框架模板，创建 Server Component 与 <code class="inline">'use client'</code> 子组件，查看构建产物中的 server/client 条件导出与 client manifest。再延迟 Server Component 的数据，观察 Flight stream 的 model row 是否在 Promise 完成后追加。不要手写 row 当作生产协议。</p>
+<h2 id="配套实验操作-fizz-与-flight-分开验证-2">配套实验操作：Fizz 与 Flight 分开验证</h2>
+<p>本页系列没有独立 demo，使用两个最小工程，避免把协议混在一起。SSR 实验用 Node 服务调用 <code class="inline">renderToPipeableStream</code>，页面包含一个延迟 Promise 支撑的 Suspense 子树。用 curl 持续读取响应，记录 root HTML 何时到达、fallback 与 boundary 注释何时到达、完成指令何时替换；浏览器打开后再用 DevTools 查看 hydration。比较没有 Suspense 边界与有边界时的首字节时间。</p>
+<p>Flight 实验需要真正支持 RSC 的 bundler/框架，而不是把 <code class="inline">react-server-dom-webpack/client</code> 塞进普通 Vite SPA。用一个支持 React Server Components 的框架模板，创建 Server Component 与 <code class="inline">'use client'</code> 子组件，查看构建产物中的 server/client 条件导出与 client manifest。再延迟 Server Component 的数据，观察 Flight stream 的 model row 是否在 Promise 完成后追加。不要手写 row 当作生产协议。</p>
+<h2 id="常见误解">常见误解</h2>
+<p>Flight 的 row 例子只能帮助理解结构，不应被当作稳定手工协议。<code class="inline">emitModelChunk</code> 输出普通 JSON row，但 module、error、hint、stream 等使用 tag；大文本、二进制与 lazy/outlined 对象还有专门路径。客户端 <code class="inline">processBinaryChunk</code> 维护 <code class="inline">_rowState/_rowID/_rowTag/_rowLength</code>，说明网络 chunk 与逻辑 row 不保证一一对应。一个 TCP/Web Stream chunk 可以包含多个 row，一个 row 也可能跨多个 chunk。手工按换行 split 再 JSON.parse 会漏掉长度前缀与二进制情况。</p>
+<p>RSC 的指令同样需要区分编译期与运行时。<code class="inline">'use client'</code> 标记模块边界，<code class="inline">'use server'</code> 标记 Server Function 来源；它们不是 Reconciler 在 render 中检查的普通 props。bundler 必须生成正确的 Client Reference、Server Reference 与条件导出，运行时才能把模块元数据解析为真实函数。若同一文件错误地同时引入服务端专用依赖与客户端状态 API，问题通常在模块图构建阶段暴露，而不是靠 Suspense 修复。</p>
+<p>Fizz 与 Flight 组合时也要保持层次清楚：Flight 可以先产出 RSC model，框架再将其用于 SSR；也可以让 Client Component 在浏览器渲染。服务端 HTML 与 RSC payload 是两条相关但不同的数据路径，可能有各自的缓存、错误与取消策略。不要把 Fizz 的 <code class="inline">$RC/$RS</code> 指令误认为 Flight row，也不要把 Flight 的 module row 当作 HTML script 插入页面。</p>
+<p><strong>误解一：RSC 是 Reconciler 内置普通 API。</strong> 它是独立 Flight 协议与编译/模块边界，Server Component 在服务端求值，Client Reference 由 bundler 解析。</p>
+<p><strong>误解二：SSR 等于 RSC。</strong> Fizz 输出 HTML 与 completion instructions；Flight 输出模型 row/chunk。二者可组合，但不能互换。</p>
+<p><strong>误解三：Server Component 只是渲染更快的组件。</strong> 它改变代码执行位置、依赖与 bundle 边界；是否更快取决于数据访问、缓存与网络，不是组件类型保证。</p>
+<p><strong>误解四：hydrateRoot 会重新创建全部 DOM。</strong> 匹配时 React 认领已有节点并绑定行为；mismatch 时相关子树可能转为客户端渲染。</p>
+<p><strong>误解五：onShellReady 表示所有数据完成。</strong> 它只表示 shell 可发送；allReady 与 Suspense 内容完成是另一状态。</p>
+<p><strong>误解六：Flight payload 可以直接 JSON.parse 整个响应。</strong> 它是按 id/tag 分行的流协议，可能包含二进制、module、error、promise/lazy 引用，必须用配套 client 解析。</p>
+<p><strong>误解七：Server Component 可以把任意函数或 ref 传给 Client Component。</strong> ref 在 Server Component 路径被拒绝；普通函数也不能作为可序列化值，Server Action 是专门的 reference 机制。</p>
+<h2 id="小挑战">小挑战</h2>
+<details class="fold">
+<summary>挑战 1：SSR 与 RSC 都在服务端运行，为什么不能合成一套？</summary>
+<p><strong>验收标准</strong>：能说明 Fizz 产出可复用 HTML 并配合水合，Flight 产出可跨网络解析的 React 模型，其中 Client Component 保留为模块引用。</p>
+<p><strong>参考答案</strong>：目标不同：Fizz 生成 HTML 与流式指令，让浏览器复用已有 DOM；Flight 序列化组件模型，Server Component 被求值、Client Component 以模块引用保留，并由客户端运行时重建。协议与生命周期因此不同。</p>
+</details>
+<details class="fold">
+<summary>挑战 2：Suspense 子树出错和 shell 本身出错，结果一样吗？</summary>
+<p><strong>验收标准</strong>：能区分 recoverable error 的 client render instruction 与 shell 失败的 <code class="inline">onShellError</code>，并知道 abort 不等于直接关闭 destination。</p>
+<p><strong>参考答案</strong>：不一样。子树失败可发送 client render instruction 让浏览器接管；shell 失败触发 <code class="inline">onShellError</code>。<code class="inline">abort</code> 会让 request 进入 aborting，按未完成任务的 chunk 规则收尾后再按宿主配置关闭连接。</p>
+</details>
+<h2 id="自测题-先自己想-再展开答案">自测题（先自己想，再展开答案）</h2>
+<p>观察 Fizz 响应时，还应区分 recoverable error 与 fatal error。某个 Suspense 子树失败可以发送 client render instruction，让浏览器接管；shell 本身失败则触发 onShellError，Node pipeable 与 Web readable 的公开返回行为不同。<code class="inline">abort</code> 也不是简单关闭 destination：request 会进入 aborting，未完成任务产生 halt/error/abort chunk，已 flowing 的流再按宿主配置关闭。调试取消行为时要同时看服务端 request 与客户端连接。</p>
+<p>练习 Flight 阅读时，可从一个简单 Client Component 开始，确认 element 数组、module metadata 与 props 如何出现在不同 row；再增加 Promise 与 outlined 大对象，观察 lazy id 何时补齐。不要直接复用内部 <code class="inline">$</code> 编码写业务组件，这些细节只用于理解协议。生产接口始终是框架提供的 render/createFrom 入口，以及 bundler 生成的模块映射。</p>
+<p>练习：用 curl 保存一次 Fizz streaming 响应，标出 root、pending boundary、completed boundary/segment 指令出现顺序；再在浏览器中制造一个 hydration mismatch，观察相关子树如何恢复。另用一个 RSC 框架模板，追踪 Client Reference 从 Server Component 到 client manifest、module row、客户端 preload 的路径，画出代码执行边界。</p>
+<details class="fold">
+<summary>Fizz 的 shell 与 boundary 完成指令有何区别？</summary>
+<p><strong>题目</strong>：Fizz 的 shell 与 boundary 完成指令有何区别？</p>
+<p><strong>答案</strong>：shell/root 让初始文档可发送；boundary/segment 指令在占位后追加或替换延迟内容，支持增量解析。</p>
+</details>
+<details class="fold">
+<summary>为什么 hydration mismatch 不直接等于白屏？</summary>
+<p><strong>题目</strong>：为什么 hydration mismatch 不直接等于白屏？</p>
+<p><strong>答案</strong>：源码把它作为 recoverable error，相关边界可转为客户端 render 恢复 UI。</p>
+</details>
+<details class="fold">
+<summary>Flight 的 <code class="inline">I</code> row 为什么需要 bundler config？</summary>
+<p><strong>题目</strong>：Flight 的 <code class="inline">I</code> row 为什么需要 bundler config？</p>
+<p><strong>答案</strong>：它包含 Client Reference 元数据，客户端必须按 manifest/module loader 解析并预加载真实模块。</p>
+</details>
+<details class="fold">
+<summary>Promise 在 Flight 中为什么先发送 id 引用？</summary>
+<p><strong>题目</strong>：Promise 在 Flight 中为什么先发送 id 引用？</p>
+<p><strong>答案</strong>：pending 结果尚不可用，先建立可追踪 chunk；fulfilled/rejected 后再输出 model/error row。</p>
+</details>
+<details class="fold">
+<summary>普通 Vite SPA 为什么不能只靠 import RSC client 包获得 RSC？</summary>
+<p><strong>题目</strong>：普通 Vite SPA 为什么不能只靠 import RSC client 包获得 RSC？</p>
+<p><strong>答案</strong>：还缺 Server Component 编译求值、server/client 条件导出、manifest 与服务端请求协议，运行时 client 包只负责解析。</p>
+</details>
+<h2 id="小结">小结</h2>
+<ul>
+<li>Fizz 负责 DOM SSR/streaming，Flight 负责 RSC 模型载荷；两者可组合但不是同一协议。</li>
+<li>Fizz 的 segment 与 boundary 指令支持增量发送；shell ready 只代表初始文档可发送。</li>
+<li>Flight 的 row 携带模型、模块引用与延迟解析的 lazy 引用，依赖 bundler manifest。</li>
+<li>RSC 不是 Reconciler 内置 Hook，也不是在现有组件上加一个开关。</li>
+</ul>
+<h2 id="延伸源码">延伸源码</h2>
+<p>Fizz 从 <a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-dom/src/server/ReactDOMFizzServerNode.js" target="_blank" rel="noopener">ReactDOMFizzServerNode.js</a> 的 <code class="inline">renderToPipeableStream/renderToReadableStream</code> 进入 <a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-server/src/ReactFizzServer.js" target="_blank" rel="noopener">ReactFizzServer.js</a> 的 <code class="inline">createRequest</code>、<code class="inline">renderSuspenseBoundary</code>、<code class="inline">performWork</code>、<code class="inline">flushCompletedQueues</code>；输出格式读 <a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-dom-bindings/src/server/ReactFizzConfigDOM.js" target="_blank" rel="noopener">ReactFizzConfigDOM.js</a>，水合读 <a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-reconciler/src/ReactFiberHydrationContext.js" target="_blank" rel="noopener">ReactFiberHydrationContext.js</a>。</p>
+<p>Flight 从 <a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-server/src/ReactFlightServer.js" target="_blank" rel="noopener">ReactFlightServer.js</a> 的 <code class="inline">renderElement</code>、<code class="inline">renderModelDestructive</code>、<code class="inline">serializeThenable</code>、<code class="inline">emitModelChunk</code> 进入 <a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-client/src/ReactFlightClient.js" target="_blank" rel="noopener">ReactFlightClient.js</a> 的 <code class="inline">processFullStringRow</code>、<code class="inline">resolveModule</code>、<code class="inline">parseModelString</code>。bundler 边界读 <a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-server-dom-webpack/src/server/ReactFlightServerConfigWebpackBundler.js" target="_blank" rel="noopener">ReactFlightServerConfigWebpackBundler.js</a>，web entry 读 <a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-server-dom-webpack/src/server/ReactFlightDOMServerNode.js" target="_blank" rel="noopener">ReactFlightDOMServerNode.js</a> 与 <a href="https://github.com/facebook/react/blob/v19.2.0/packages/react-server-dom-webpack/src/client/ReactFlightDOMClientBrowser.js" target="_blank" rel="noopener">ReactFlightDOMClientBrowser.js</a>。</p>
+<p>继续追踪时，把 Fizz request 与 Flight request 的状态字段并排比较：它们都有任务、flush 与 abort 概念，但输出格式和模块边界不同。能解释同一次框架请求如何生成 HTML 与 RSC 两种流，才算真正把 SSR 与 RSC 的分工落实到调用链，而不是停留在 API 名称对比。</p><div class="article-nav">
+    <a class="prev" href="../source/10-suspense-transition.html">← Suspense 与 Transition 的协作</a>
+    <a class="next" href="../source/12-devtools-debugging.html">DevTools 与真实项目调试：从一次 setState 追到 Reconciler →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>React 从入门到源码 · Markdown 原文与交互 Demo 均可离线阅读</p>
+  <p>源码结论固定 React v19.2.0 / ae74234e</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>
